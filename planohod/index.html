@@ -1,0 +1,710 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Планоход</title>
+<style>
+*{box-sizing:border-box;margin:0}body{font:13px monospace;background:#111;color:#ddd;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+#cbar{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 6px;align-items:center}#cols button{margin-right:4px}select{background:#000;color:#fff;border:1px solid #555;font:inherit;padding:3px}#bar{display:flex;flex-wrap:wrap;gap:4px;padding:6px;align-items:center}
+button,label.b{background:#222;color:#ddd;border:1px solid #555;padding:4px 8px;font:inherit;cursor:pointer}
+button.on{background:#fd0;color:#000}input[type=number]{width:62px;background:#000;color:#fff;border:1px solid #555;font:inherit;padding:3px}
+#main{flex:1;display:flex;min-height:0}#l,#r{flex:1;position:relative;min-width:0}#r{border-left:2px solid #555}
+canvas{position:absolute;width:100%;height:100%;display:block}#p{background:#fff;cursor:crosshair}#o{pointer-events:none}
+.full #l{display:none}#hud{position:absolute;left:8px;bottom:8px;background:#000a;padding:4px 8px;pointer-events:none}
+#x{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;color:#000}
+#st{padding:4px 8px;border-top:1px solid #333}
+</style></head><body>
+<div id="bar">
+<label class="b">Открыть<input id="file" type="file" accept="image/*,.json" hidden></label><button id="save">Сохранить (Ctrl+S)</button><button id="demo">Демо</button>
+<button data-t="fill">1 Заливка</button><button data-t="scale">2 Масштаб</button><button data-t="wall">3 Стена</button><button data-t="erase">4 Ластик</button><button data-t="door">5 Проём</button><button data-t="start">6 Встать тут</button>
+<button id="undo">Отмена</button><button id="auto" class="on">Автопроёмы</button><button id="dims" class="on">Размеры</button><button id="bdim" title="длины стен на уровне плинтуса в 3D">Плинтус (B)</button><button id="area">Площади (M)</button><button id="rul">Рулетка (R)</button><button id="mclr">Стереть замеры (X)</button>
+стена, м<input id="H" type="number" value="3.5" step="0.1">проём<input id="D" type="number" value="2.1" step="0.05">глаза<input id="E" type="number" value="1.65" step="0.05">обзор°<input id="F" type="number" value="65" step="5">
+пол<select id="fm"><option value="0">сетка</option><option value="1" selected>план</option><option value="2">чистый план</option></select><button id="go">Ходить (Tab)</button><button id="vr" title="пройти по плану в шлеме, например Meta Quest">Шлем (VR)</button><button id="vis">Посетитель (P)</button><button id="drive">Управлять (C)</button><button id="cam">Камера: моя</button><button id="nur">Медсёстры (N)</button>км/ч<input id="V" type="number" value="4.8" step="0.2" min="1" max="8"></div>
+<div id="cbar">стены по цветам: <span id="cols"></span> убрать линии тоньше, px<input id="thin" type="number" value="0" min="0" max="30"> убрать мусор меньше, px<input id="small" type="number" value="0" min="0" max="500"><button id="clean">Показать чистый</button></div>
+<div id="main"><div id="l"><canvas id="p"></canvas></div><div id="r"><canvas id="g"></canvas><canvas id="o"></canvas><div id="x">+</div><div id="hud"></div></div></div>
+<div id="st"></div>
+<script>
+const $=s=>document.querySelector(s),P=$('#p'),G=$('#g'),ctx=P.getContext('2d');
+const COL=[['black','чёрный','#000'],['red','красный','#e00'],['orange','жёлтый','#ea0'],['green','зелёный','#0b0'],['cyan','голубой','#0bd'],['blue','синий','#22d'],['violet','фиолет','#b7f']];
+const DEF=()=>[1,1,1,0,1,1,2],ROLE=['убран','стена','дверь'];
+let cls,count_=[],roles=DEF(),imgURL='',cleanCv=null,cleanOn=false,fileHandle=null,ready=false;
+let W,Ht,img,ink,floor,solid,polys=[],doors=[],mm=7.58,tool='fill',ops=[],autoOn=true,dimOn=true,view={k:1,x:0,y:0},drag=null,mouse=[0,0],cal=null;
+const me={x:0,y:0,a:-Math.PI/2,p:0};
+
+function load(src,pr,demo){const im=new Image();im.onload=()=>{
+ ready=false;nurses=[];$('#nur').classList.remove('on');vis=null;cam=0;camText();$('#vis').classList.remove('on');W=im.width;Ht=im.height;img=im;const c=document.createElement('canvas');c.width=W;c.height=Ht;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W,Ht);x.drawImage(im,0,0);
+ imgURL=src.startsWith('data:')?src:c.toDataURL('image/png');classify(x.getImageData(0,0,W,Ht).data);
+ ops=[];doors=[];polys=[];floor=null;cal=null;drag=null;cleanOn=false;$('#clean').classList.remove('on');
+ roles=pr&&pr.roles?pr.roles.slice():DEF();$('#thin').value=pr?pr.thin||0:0;$('#small').value=pr?pr.small||0:0;
+ mm=pr&&pr.mm||7.58;autoOn=pr?pr.auto!==false:true;bdOn=!!(pr&&pr.bd);arOn=!!(pr&&pr.ar);$('#area').classList.toggle('on',arOn);meas=pr&&pr.meas&&pr.measMm===mm?JSON.parse(JSON.stringify(pr.meas)):[];cur=null;$('#bdim').classList.toggle('on',bdOn);$('#auto').classList.toggle('on',autoOn);
+ if(pr&&pr.body){BODY=pr.body;parts=null}
+ for(const i of['H','D','E','F','fm','V'])if(pr&&pr[i]!=null)$('#'+i).value=pr[i];
+ if(pr&&pr.ops)ops=JSON.parse(JSON.stringify(pr.ops));
+ if(demo){ops=[{t:'seed',a:[W*0.45|0,Ht*0.45|0]}];roles[6]=1}
+ swatches();floorTexture(im,0);rebuildInk();build();
+ if(demo){calibrateWidth(7670);me.x=355;me.y=600;me.a=-Math.PI/2}
+ else if(pr&&pr.me)Object.assign(me,pr.me);
+ else say('Новый план: 1) цвета и толщину настрой в верхней строке, 2) кликни по полу, 3) задай «Масштаб» двумя точками.');
+ ready=true;if(pr&&pr.nur)setNurses(true);autosave();fit();draw()};im.onerror=()=>say('Не получилось открыть картинку.');im.src=src}
+
+function classify(d){cls=new Int8Array(W*Ht).fill(-1);count_=COL.map(()=>0);
+ for(let i=0;i<W*Ht;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mn>=190)continue;let k=0;
+  if(mx-mn>=60){let h=mx===r?(g-b)/(mx-mn):mx===g?2+(b-r)/(mx-mn):4+(r-g)/(mx-mn);h=(h*60+360)%360;
+   k=h<20||h>=330?1:h<70?2:h<165?3:h<200?4:h<250?5:6}cls[i]=k;count_[k]++}}
+function swatches(){const box=$('#cols');box.innerHTML='';COL.forEach(([id,name,c],k)=>{if(count_[k]<30)return;const b=document.createElement('button');
+ b.innerHTML=`<span style="color:${c};text-shadow:0 0 2px #fff">■</span> ${name}: ${ROLE[roles[k]]}`;b.className=roles[k]?'on':'';b.onclick=()=>{roles[k]=(roles[k]+1)%3;swatches();rebuildInk();build();draw()};box.appendChild(b)})}
+function rebuildInk(){let m=new Uint8Array(W*Ht);for(let i=0;i<W*Ht;i++)m[i]=cls[i]>=0&&roles[cls[i]]===1?1:0;
+ const t=+$('#thin').value||0;if(t>1){const r=Math.floor(t/2),o=dil(erode(m,r),r);for(let i=0;i<o.length;i++)o[i]&=m[i];m=o}
+ ink=m;const sm=+$('#small').value||0;despeckle(sm);
+ cleanCv=document.createElement('canvas');cleanCv.width=W;cleanCv.height=Ht;const x=cleanCv.getContext('2d'),im=x.createImageData(W,Ht);
+ for(let i=0;i<W*Ht;i++){const v=ink[i]?0:255;im.data.set([v,v,v,255],i*4)}x.putImageData(im,0,0);floorTexture(cleanCv,1)}
+
+/* убираем отдельно висящие тонкие штрихи (осевые линии) */
+function despeckle(sm){const seen=new Uint8Array(W*Ht);for(let s=0;s<W*Ht;s++){if(!ink[s]||seen[s])continue;const q=[s];seen[s]=1;let x0=W,x1=0,y0=Ht,y1=0;
+ for(let h=0;h<q.length;h++){const i=q[h],x=i%W,y=i/W|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+  for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){const u=x+dx,v=y+dy,j=v*W+u;if(u>=0&&v>=0&&u<W&&v<Ht&&ink[j]&&!seen[j]){seen[j]=1;q.push(j)}}}
+ const thin=Math.min(x1-x0,y1-y0)+1,long=Math.max(x1-x0,y1-y0)+1;if(long<sm||(thin<=4&&long<Math.max(W,Ht)*0.15))for(const i of q)ink[i]=0}}
+
+/* квадратная дилатация через интегральную сумму */
+function dil(m,r){const S=new Int32Array((W+1)*(Ht+1)),o=new Uint8Array(W*Ht),w=W+1;
+ for(let y=0;y<Ht;y++){let a=0;for(let x=0;x<W;x++){a+=m[y*W+x];S[(y+1)*w+x+1]=S[y*w+x+1]+a}}
+ for(let y=0;y<Ht;y++){const a=Math.max(0,y-r),b=Math.min(Ht,y+r+1);for(let x=0;x<W;x++){const c=Math.max(0,x-r),e=Math.min(W,x+r+1);o[y*W+x]=S[b*w+e]-S[a*w+e]-S[b*w+c]+S[a*w+c]>0?1:0}}return o}
+function erode(m,r){const n=m.map(v=>1-v),d=dil(n,r);return d.map(v=>1-v)}
+
+function paint(m,o){if(o.t==='wall'){const[ax,ay]=o.a,[bx,by]=o.b,n=Math.ceil(Math.hypot(bx-ax,by-ay))+1,h=Math.max(1,Math.round(50/mm));
+  for(let k=0;k<=n;k++)box(m,ax+(bx-ax)*k/n-h,ay+(by-ay)*k/n-h,ax+(bx-ax)*k/n+h,ay+(by-ay)*k/n+h,1)}else if(o.t==='erase')box(m,...o.a,...o.b,0)}
+function box(m,a,b,c,d,v){for(let y=Math.max(0,Math.round(Math.min(b,d)));y<=Math.min(Ht-1,Math.max(b,d));y++)for(let x=Math.max(0,Math.round(Math.min(a,c)));x<=Math.min(W-1,Math.max(a,c));x++)m[y*W+x]=v}
+
+function build(){
+ nav=null;mapVer++;
+ const m=ink.slice();for(const o of ops)paint(m,o);
+ /* схлопываем двойные линии перегородок (до ~140 мм) */
+ const r=Math.max(2,Math.round(68/mm));let closed=erode(dil(m,r),r);
+ floor=new Uint8Array(W*Ht);solid=new Uint8Array(W*Ht).fill(1);polys=[];doors=[];let warn='';
+ const cut=doorSymbols(closed);
+ /* там, где стена уже разорвана, значок двери закрывает угол у косяка: возвращаем эти пиксели */
+ if(keep.length){const near=dil(m,3);for(const i of keep)if(near[i])m[i]=1;closed=erode(dil(m,r),r)}
+ for(const R of cut)box(closed,...R,0);
+ for(const o of ops)if(o.t==='door')box(closed,...norm(o.a,o.b),0);
+ const q=new Int32Array(W*Ht),tmp=new Uint8Array(W*Ht);
+ for(const o of ops.filter(o=>o.t==='seed')){const s=o.a[1]*W+o.a[0];if(floor[s])continue;if(closed[s]){warn='Одна заливка попала в стену.';continue}
+  tmp.fill(0);let n=1,leak=false;q[0]=s;tmp[s]=1;
+  for(let h=0;h<n;h++){const i=q[h],x=i%W,y=i/W|0;if(x===0||y===0||x===W-1||y===Ht-1){leak=true;break}
+   for(const j of [i-1,i+1,i-W,i+W])if(!closed[j]&&!tmp[j]){tmp[j]=1;q[n++]=j}}
+  if(leak){warn='Заливка утекла наружу. Закрой щель инструментом «Стена».';continue}
+  for(let h=0;h<n;h++)floor[q[h]]=1}
+ lintels=[];upper=null;upPolys=[];
+ let n=0;if(floor.includes(1)){
+  for(let i=0;i<W*Ht;i++)solid[i]=1-floor[i];
+  /* срезаем тонкие хвостики линий, торчащие из стен */
+  solid=dil(erode(solid,2),2);for(let i=0;i<W*Ht;i++){floor[i]=1-solid[i];n+=floor[i]}
+  polys=contours();findDoors();glue();
+  if(!free(me.x,me.y)){const i=ops.find(o=>o.t==='seed'&&free(...o.a));if(i){me.x=i.a[0];me.y=i.a[1]}}}
+ mesh();info(n);if(warn)say(warn);if(ready)autosave()}
+
+/* дверь нарисована поверх стены: ищем, какой стороной значок лежит на стене, и прорезаем проём */
+let cutDoors=[],keep=[];
+function doorSymbols(wallMask){cutDoors=[];keep=[];const isD=new Uint8Array(W*Ht);for(let i=0;i<W*Ht;i++)isD[i]=cls[i]>=0&&roles[cls[i]]===2?1:0;
+ /* текст поверх значка рвёт дугу: склеиваем разрывы в несколько пикселей */
+ const glue=dil(isD,3),seen=new Uint8Array(W*Ht),minPx=400/mm,maxPx=2200/mm,depth=Math.ceil(450/mm);
+ for(let s=0;s<W*Ht;s++){if(!glue[s]||seen[s])continue;const q=[s];seen[s]=1;let x0=W,x1=0,y0=Ht,y1=0;
+  for(let h=0;h<q.length;h++){const i=q[h],x=i%W,y=i/W|0;if(isD[i]){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+   for(const j of[i-1,i+1,i-W,i+W,i-W-1,i-W+1,i+W-1,i+W+1])if(j>=0&&j<W*Ht&&glue[j]&&!seen[j]){seen[j]=1;q.push(j)}}
+  const bw=x1-x0+1,bh=y1-y0+1;if(Math.min(bw,bh)<minPx*0.6||Math.max(bw,bh)<minPx||Math.max(bw,bh)>maxPx)continue;
+  let best=null;
+  for(const side of[0,1,2,3]){const hor=side<2,a0=hor?x0:y0,a1=hor?x1:y1,len=a1-a0+1,rows=[];
+   for(let d=-2;d<Math.min(depth,(hor?bh:bw)*0.5);d++){const c=side===0?y0+d:side===1?y1-d:side===2?x0+d:x1-d;let n=0,t=0;
+    for(let a=Math.round(a0+len*0.25);a<=a1-len*0.25;a++){const i=hor?c*W+a:a*W+c;t++;if(i>=0&&i<W*Ht&&(wallMask[i]||isD[i]&&0))n++}
+    if(t&&n/t>0.55)rows.push(c);else if(rows.length)break}
+   if(!rows.length||rows.length*mm>420)continue;
+   /* оба косяка должны касаться этой полосы */
+   const lo=Math.min(...rows)-3,hi=Math.max(...rows)+3;let A=[0,0],B=[0,0];
+   for(const i of q){if(!isD[i])continue;const x=i%W,y=i/W|0,a=hor?x:y,c=hor?y:x;if(c<lo||c>hi)continue;if(a<a0+len*0.3){A[0]+=a;A[1]++}else if(a>a1-len*0.3){B[0]+=a;B[1]++}}
+   /* вдоль всей стороны фиолет: это полотно двери, а не стена */
+   let leaf=false;for(let c=lo;c<=hi;c++){let n=0,t=0;for(let a=Math.round(a0+len*0.3);a<=a1-len*0.3;a++){t++;if(isD[hor?c*W+a:a*W+c])n++}if(t&&n/t>0.6)leaf=true}if(leaf)continue;
+   if(!A[1]||!B[1])continue;const score=A[1]+B[1];
+   if(!best||score>best.score){const p=Math.round(A[0]/A[1]),r=Math.round(B[0]/B[1]);best={score,R:hor?[p,lo+1,r,hi-1]:[lo+1,p,hi-1,r]}}}
+  if(best)cutDoors.push(best.R);else for(const i of q)if(isD[i])keep.push(i)}return cutDoors}
+
+/* ---------- склейка перемычек со стенами ---------- */
+let lintels=[],upper=null,upPolys=[];
+function raster(ps){const m=new Uint8Array(W*Ht);for(let y=0;y<Ht;y++){const c=y+.5,xs=[];for(const p of ps)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];if((a[1]>c)!==(b[1]>c))xs.push(a[0]+(c-a[1])*(b[0]-a[0])/(b[1]-a[1]))}
+ xs.sort((a,b)=>a-b);for(let i=0;i+1<xs.length;i+=2)for(let x=Math.max(0,Math.ceil(xs[i]-.5));x<Math.min(W,xs[i+1]-.5);x++)m[y*W+x]=1}return m}
+/* ищем два косяка и грани стены в них. ax=0: проём тянется по x */
+function jambs(R,ax,U){const at=(a,c)=>{const x=ax?c:a,y=ax?a:c;return x<0||y<0||x>=W||y>=Ht?0:U[y*W+x]};
+ const a0=Math.floor((R[ax]+R[ax+2])/2),c0=R[1-ax],c1=R[3-ax],mid=(c0+c1)/2,lim=Math.ceil(2600/mm),thick=450/mm;let best=null;
+ for(let c=Math.floor(c0)-2;c<=Math.ceil(c1)+2;c++){if(!at(a0,c))continue;let l=a0,r=a0;while(l>a0-lim&&at(l-1,c))l--;while(r<a0+lim&&at(r+1,c))r++;r++;
+  if(at(l-1,c)||at(r,c)||(r-l)*mm>2500)continue;
+  const score=(r-l)+Math.abs(c-mid)*.1;if(!best||score<best.score)best={l,r,c,score}}
+ if(!best)return null;
+ const face=(a,c)=>{if(at(a,c))return null;let t=c,b=c;while(c-t<=thick&&!at(a,t-1))t--;while(b-c<=thick&&!at(a,b+1))b++;b++;return b-t<=thick?[t,b]:null};
+ const F=[face(best.l-2,best.c),face(best.r+1,best.c)].filter(Boolean);if(!F.length)return null;
+ return{ax,l:best.l,r:best.r,F,w:best.r-best.l,T:Math.max(...F.map(f=>f[1]-f[0]))}}
+/* сдвигаем почти совпадающие грани двух косяков в одну плоскость */
+function level(j,v1,v2,v){const k=1-j.ax;for(const p of polys)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];if(a[k]!==b[k]||(a[k]!==v1&&a[k]!==v2))continue;
+ const lo=Math.min(a[j.ax],b[j.ax]),hi=Math.max(a[j.ax],b[j.ax]);if(hi>=j.l-4&&lo<=j.r+4){a[k]=v;b[k]=v}}}
+function glue(){lintels=[];upper=null;upPolys=[];if(!polys.length)return;let U=raster(polys);
+ const r=Math.max(1,Math.round(80/mm)),pad=Math.ceil(180/mm);
+ /* заделать щели уже ~160 мм у косяков: сначала в самих стенах, потом над проёмом */
+ const seal=(m,rects)=>{const closed=erode(dil(m.map(v=>1-v),r),r);let n=0;for(const L of rects)for(let y=Math.max(0,Math.floor(L[1])-pad);y<Math.min(Ht,L[3]+pad);y++)for(let x=Math.max(0,Math.floor(L[0])-pad);x<Math.min(W,L[2]+pad);x++)if(m[y*W+x]&&closed[y*W+x]){m[y*W+x]=0;n++}return n};
+ if(seal(U,doors)){polys=contours(U,1);U=raster(polys)}
+ const fit=R=>{const w=R[2]-R[0],h=R[3]-R[1],order=w>=h?[0,1]:[1,0],js=order.map(a=>jambs(R,a,U)).filter(Boolean);return js.length?js.sort((p,q)=>p.T/p.w-q.T/q.w)[0]:null};
+ const tol=Math.max(1,Math.round(60/mm));let moved=false,filled=0;
+ for(const R of doors){const j=fit(R);if(!j||j.F.length<2)continue;for(const s of[0,1]){const v1=j.F[0][s],v2=j.F[1][s];if(v1!==v2&&Math.abs(v1-v2)<=tol){level(j,v1,v2,Math.round((v1+v2)/2));moved=true}}}
+ if(moved){polys=polys.map(p=>p.filter((a,i)=>{const b=p[(i+1)%p.length];return a[0]!==b[0]||a[1]!==b[1]}));U=raster(polys)}
+ upper=U.slice();
+ /* ниша между обрубком у косяка и стеной: уже 300 мм рядом с настоящим проходом */
+ for(const R of doors){const j=fit(R);if(!j)continue;const A=j.ax,c=j.F[0][0]+Math.floor((j.F[0][1]-j.F[0][0])/2),runs=[];
+  for(let a=j.l-Math.ceil(350/mm),from=null;a<=j.r+Math.ceil(350/mm);a++){const f=U[A?a*W+c:c*W+a]&&a<j.r+Math.ceil(350/mm);if(f&&from===null)from=a;if(!f&&from!==null){runs.push([from,a]);from=null}}
+  const inside=runs.filter(([p,q])=>q>j.l-2&&p<j.r+2),main=Math.max(0,...inside.map(([p,q])=>q-p));if(main*mm<400)continue;
+  const t=Math.min(...j.F.map(f=>f[0])),b=Math.max(...j.F.map(f=>f[1]));
+  for(const[p,q]of inside)if((q-p)*mm<300)for(let a=p;a<q;a++)for(let k=t;k<b;k++){const i=A?a*W+k:k*W+a;if(U[i]){U[i]=0;filled++}}}
+ if(filled){polys=contours(U,1);U=raster(polys)}
+ upper=U.slice();
+ for(const R of doors){const j=fit(R);let L=R.slice();
+  if(j){const t=Math.min(...j.F.map(f=>f[0])),b=Math.max(...j.F.map(f=>f[1]));L=j.ax?[t,j.l,b,j.r]:[j.l,t,j.r,b]}
+  L=L.map(Math.round);lintels.push(L);for(let y=Math.max(0,L[1]);y<Math.min(Ht,L[3]);y++)for(let x=Math.max(0,L[0]);x<Math.min(W,L[2]);x++)upper[y*W+x]=0}
+ seal(upper,lintels);
+ /* ходьба и коллизии по тем же стенам, что видны */
+ for(let i=0;i<W*Ht;i++){floor[i]=U[i];solid[i]=1-U[i]}
+ upPolys=contours(upper,1)}
+
+function contours(fl=floor,eps=2.2){const out=new Map(),k=(x,y)=>y*(W+1)+x,f=(x,y)=>x>=0&&y>=0&&x<W&&y<Ht&&fl[y*W+x];
+ const add=(a,b,c,d)=>{const s=k(a,b);if(!out.has(s))out.set(s,[]);out.get(s).push([c,d])};
+ for(let y=0;y<Ht;y++)for(let x=0;x<W;x++)if(fl[y*W+x]){if(!f(x,y-1))add(x,y,x+1,y);if(!f(x+1,y))add(x+1,y,x+1,y+1);if(!f(x,y+1))add(x+1,y+1,x,y+1);if(!f(x-1,y))add(x,y+1,x,y)}
+ const res=[];for(const[s0,l]of out){while(l.length){let x=s0%(W+1),y=s0/(W+1)|0;const pts=[];let cur=k(x,y);
+   while(true){const a=out.get(cur);if(!a||!a.length)break;const[c,d]=a.pop();pts.push([cur%(W+1),cur/(W+1)|0]);cur=k(c,d);if(cur===s0)break}
+   if(pts.length>8)res.push(straight(pts,eps))}}return res.filter(p=>p.length>2)}
+function dp(p,e){if(p.length<3)return p;const a=p[0],b=p[p.length-1],L=Math.hypot(b[0]-a[0],b[1]-a[1])||1;let m=0,id=0;
+ for(let i=1;i<p.length-1;i++){const d=Math.abs((b[0]-a[0])*(a[1]-p[i][1])-(a[0]-p[i][0])*(b[1]-a[1]))/L;if(d>m){m=d;id=i}}
+ return m>e?dp(p.slice(0,id+1),e).slice(0,-1).concat(dp(p.slice(id),e)):[a,b]}
+function straight(p,e=2.2){let far=0,m=0;p.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0][0],q[1]-p[0][1]);if(d>m){m=d;far=i}});
+ let s=dp(p.slice(0,far+1),e).slice(0,-1).concat(dp(p.slice(far).concat([p[0]]),e).slice(0,-1));
+ /* почти прямые выравниваем по осям */
+ for(let it=0;it<(e>1.5?2:0);it++)for(let i=0;i<s.length;i++){const a=s[i],b=s[(i+1)%s.length],dx=Math.abs(b[0]-a[0]),dy=Math.abs(b[1]-a[1]);
+  if(dx&&dy<=Math.max(3,dx*0.03)&&dy<dx){const v=Math.round((a[1]+b[1])/2);s[i]=[a[0],v];s[(i+1)%s.length]=[b[0],v]}
+  else if(dy&&dx<=Math.max(3,dy*0.03)&&dx<dy){const v=Math.round((a[0]+b[0])/2);s[i]=[v,a[1]];s[(i+1)%s.length]=[v,b[1]]}}
+ return s.filter((a,i)=>{const b=s[(i+1)%s.length];return a[0]!==b[0]||a[1]!==b[1]})}
+
+/* проём: торец перегородки (<=300 мм), напротив него на 350..1400 мм другая стена */
+function findDoors(){const manual=ops.filter(o=>o.t==='door').map(o=>norm(o.a,o.b));
+ doors=cutDoors.slice();
+ if(autoOn)for(const p of polys)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy);
+  if((dx&&dy)||L*mm>300||L*mm<35)continue;
+  const prev=p[(i-1+p.length)%p.length],next=p[(i+2)%p.length];
+  /* пол справа от направления обхода */
+  const nx=-Math.sign(dy),ny=Math.sign(dx);
+  /* это именно торец: соседние грани уходят назад, в стену */
+  const back=(u,v)=>(v[0]-u[0])*nx+(v[1]-u[1])*ny;if(!(back(a,prev)<-2&&back(b,next)<-2))continue;
+  const d=[];for(let t=0.15;t<0.9;t+=0.14){let x=a[0]+dx*t+nx*0.5,y=a[1]+dy*t+ny*0.5,n=0;while(n*mm<1500){const u=Math.floor(x+nx*n),v=Math.floor(y+ny*n);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u])break;n++}d.push(n)}
+  d.sort((u,v)=>u-v);const g=d[d.length>>1];if(g*mm<350||g*mm>1400||d.filter(v=>Math.abs(v-g)<=3).length<d.length-1)continue;
+  const R=norm([a[0],a[1]],[b[0]+nx*g,b[1]+ny*g]);
+  if(!doors.some(o=>over(o,R)>0.5))doors.push(R)}
+ for(const m of manual)doors.push(m);
+ const no=ops.filter(o=>o.t==='nodoor').map(o=>o.a);doors=doors.filter(d=>!no.some(q=>inR(d,q)))}
+const norm=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
+const inR=(r,q)=>q[0]>=r[0]&&q[0]<=r[2]&&q[1]>=r[1]&&q[1]<=r[3];
+function over(a,b){const w=Math.min(a[2],b[2])-Math.max(a[0],b[0]),h=Math.min(a[3],b[3])-Math.max(a[1],b[1]);return w>0&&h>0?w*h/Math.min((a[2]-a[0])*(a[3]-a[1]),(b[2]-b[0])*(b[3]-b[1])):0}
+
+function extent(){let a=1e9,b=-1e9;for(const p of polys)for(const q of p){a=Math.min(a,q[0]);b=Math.max(b,q[0])}return b-a}
+function calibrateWidth(len){for(let i=0;i<2;i++){const w=extent();if(w>0){mm=len/w;build()}}}
+let areaTxt='';function info(n){areaTxt=`площадь пола ${(n*mm*mm/1e6).toFixed(1)} м² · 1 px = ${mm.toFixed(2)} мм · проёмов ${doors.length}`;if(n)say(areaTxt);else say('Кликни инструментом «Заливка» по полу.')}
+function say(t){$('#st').textContent=t}
+
+/* ---------- план ---------- */
+function fit(){const r=P.getBoundingClientRect(),d=devicePixelRatio;P.width=r.width*d;P.height=r.height*d;if(!W)return;
+ const k=Math.min(P.width/W,P.height/Ht);view={k,x:(P.width-W*k)/2,y:(P.height-Ht*k)/2}}
+function draw(){if(!img)return;const{k,x,y}=view,d=devicePixelRatio;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,P.width,P.height);ctx.setTransform(k,0,0,k,x,y);
+ ctx.globalAlpha=cleanOn?1:0.35;ctx.drawImage(cleanOn?cleanCv:img,0,0);ctx.globalAlpha=1;
+ ctx.fillStyle=cleanOn?'#4af2':'#4af3';ctx.strokeStyle='#000';ctx.lineWidth=1.5*d/k;ctx.beginPath();for(const p of polys){p.forEach((q,i)=>i?ctx.lineTo(...q):ctx.moveTo(...q));ctx.closePath()}ctx.fill('evenodd');ctx.stroke();
+ ctx.fillStyle='#fa0a';for(const r of lintels)ctx.fillRect(r[0],r[1],r[2]-r[0],r[3]-r[1]);
+ for(const o of ops){if(o.t==='wall'){ctx.lineWidth=100/mm;ctx.beginPath();ctx.moveTo(...o.a);ctx.lineTo(...o.b);ctx.stroke()}}
+ ctx.setTransform(1,0,0,1,0,0);const S=q=>[q[0]*k+x,q[1]*k+y];
+ const label=(t,cx,cy,rot,bg)=>{ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);ctx.font=`bold ${11*d}px monospace`;const w=ctx.measureText(t).width+4*d;ctx.fillStyle=bg||'#fffd';ctx.fillRect(-w/2,-7*d,w,14*d);ctx.fillStyle='#000';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,0,0);ctx.restore()};
+ let hov=null,best=8*d;
+ for(const p of polys)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],A=S(a),B=S(b),len=Math.hypot(b[0]-a[0],b[1]-a[1])*mm,sl=Math.hypot(B[0]-A[0],B[1]-A[1])||1;
+  const nx=-(B[1]-A[1])/sl,ny=(B[0]-A[0])/sl;let rot=Math.atan2(B[1]-A[1],B[0]-A[0]);if(rot>Math.PI/2-0.01)rot-=Math.PI;if(rot<-Math.PI/2-0.01)rot+=Math.PI;
+  const L={t:String(Math.round(len/10)*10),x:(A[0]+B[0])/2+nx*9*d,y:(A[1]+B[1])/2+ny*9*d,rot,A,B};
+  if(dimOn&&len>=300&&sl>30*d)label(L.t,L.x,L.y,rot);
+  const t=Math.max(0,Math.min(1,((mouse[0]-A[0])*(B[0]-A[0])+(mouse[1]-A[1])*(B[1]-A[1]))/sl/sl)),dd=Math.hypot(mouse[0]-A[0]-(B[0]-A[0])*t,mouse[1]-A[1]-(B[1]-A[1])*t);if(dd<best){best=dd;hov=L}}
+ if(hov){ctx.strokeStyle='#f00';ctx.lineWidth=4*d;ctx.beginPath();ctx.moveTo(...hov.A);ctx.lineTo(...hov.B);ctx.stroke();label(hov.t+' мм',hov.x,hov.y,hov.rot,'#fd0')}
+ const seg=drag&&drag.t?[drag.a,drag.b]:cal?[cal,toImg(mouse)]:null;
+ if(seg){const A=S(seg[0]),B=S(seg[1]);ctx.strokeStyle='#c0f';ctx.lineWidth=2*d;ctx.beginPath();if(drag&&(drag.t==='erase'||drag.t==='door'))ctx.rect(A[0],A[1],B[0]-A[0],B[1]-A[1]);else{ctx.moveTo(...A);ctx.lineTo(...B)}ctx.stroke();label(Math.round(Math.hypot(seg[1][0]-seg[0][0],seg[1][1]-seg[0][1])*mm)+' мм',B[0]+30*d,B[1]-14*d,0,'#fd0')}
+ if(vis){ctx.strokeStyle='#16509a';ctx.lineWidth=1.5*d;ctx.setLineDash([5*d,4*d]);ctx.beginPath();ctx.moveTo(...S([vis.x,vis.y]));for(const q of vis.path)ctx.lineTo(...S(q));ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#16509a';ctx.beginPath();ctx.arc(...S([vis.x,vis.y]),Math.max(5*d,220/mm*k),0,7);ctx.fill()}
+ if(arOn){const S2=(px,py)=>[px*k+x,py*k+y];ctx.save();ctx.strokeStyle='#16509a';ctx.lineWidth=1.2*d;ctx.setLineDash([9*d,3*d,2*d,3*d]);for(const R of floorRects){const A=S2(R[0],R[1]),B=S2(R[2],R[3]);ctx.strokeRect(A[0],A[1],B[0]-A[0],B[1]-A[1])}ctx.setLineDash([]);ctx.font=`bold ${11*d}px monospace`;ctx.textAlign='center';ctx.textBaseline='middle';for(const R of floorRects){const C=S2((R[0]+R[2])/2,(R[1]+R[3])/2),t=fmtA((R[2]-R[0])*(R[3]-R[1])*mm*mm/1e6);if((R[2]-R[0])*k<ctx.measureText(t).width)continue;ctx.fillStyle='#16509a';ctx.fillText(t,C[0],C[1])}ctx.restore()}
+ for(const n of nurses){ctx.fillStyle='#199e9e';ctx.beginPath();ctx.arc(...S([n.x,n.y]),Math.max(5*d,200/mm*k),0,7);ctx.fill()}
+ if(polys.length){const M=S([me.x,me.y]);ctx.save();ctx.translate(...M);ctx.rotate(me.a);ctx.fillStyle='#e00';ctx.beginPath();ctx.moveTo(14*d,0);ctx.lineTo(-7*d,7*d);ctx.lineTo(-7*d,-7*d);ctx.fill();ctx.restore()}}
+
+const evp=e=>{const r=P.getBoundingClientRect();return[(e.clientX-r.left)*devicePixelRatio,(e.clientY-r.top)*devicePixelRatio]};
+const toImg=m=>[(m[0]-view.x)/view.k,(m[1]-view.y)/view.k];
+const snap=(a,b,free)=>free?b:Math.abs(b[0]-a[0])>Math.abs(b[1]-a[1])?[b[0],a[1]]:[a[0],b[1]];
+P.oncontextmenu=e=>e.preventDefault();
+P.onwheel=e=>{e.preventDefault();const m=evp(e),f=e.deltaY<0?1.2:1/1.2;view={k:view.k*f,x:m[0]-(m[0]-view.x)*f,y:m[1]-(m[1]-view.y)*f};draw()};
+P.onmousedown=e=>{if(!W)return;const m=evp(e),q=toImg(m).map(Math.round);if(e.button){drag={pan:m};return}
+ if(tool==='fill'){if(q[0]<1||q[1]<1||q[0]>=W-1||q[1]>=Ht-1||(floor&&floor[q[1]*W+q[0]]))return;const o={t:'seed',a:q};ops.push(o);build();if(floor[q[1]*W+q[0]]){me.x=q[0];me.y=q[1]}else{const t=$('#st').textContent;ops.splice(ops.indexOf(o),1);autosave();say(t)}}
+ else if(tool==='start'){if(free(q[0],q[1])){me.x=q[0];me.y=q[1]}}
+ else if(tool==='scale'){if(!cal){cal=q}else{const b=snap(cal,q,e.shiftKey),px=Math.hypot(b[0]-cal[0],b[1]-cal[1]);cal=null;const v=parseFloat((prompt('Длина этого отрезка, мм','')||'').replace(',','.'));if(v>0&&px>2){mm=v/px;meas=[];build()}}}
+ else if(tool==='door'&&lintels.some(r=>inR(r,q))){const hit=ops.findIndex(o=>o.t==='door'&&inR(norm(o.a,o.b),q));if(hit>=0)ops.splice(hit,1);else{lintels.forEach((r,i)=>{if(inR(r,q)){const R=doors[i];ops.push({t:'nodoor',a:[(R[0]+R[2])/2,(R[1]+R[3])/2]})}})}build()}
+ else drag={t:tool,a:q,b:q};draw()};
+P.onmousemove=e=>{mouse=evp(e);if(drag){if(drag.pan){view.x+=mouse[0]-drag.pan[0];view.y+=mouse[1]-drag.pan[1];drag.pan=mouse}else{const q=toImg(mouse).map(Math.round);drag.b=drag.t==='wall'?snap(drag.a,q,e.shiftKey):q}}draw()};
+addEventListener('mouseup',()=>{if(drag&&drag.t&&Math.hypot(drag.b[0]-drag.a[0],drag.b[1]-drag.a[1])>2){ops.push(drag);drag=null;build()}drag=null;draw()});
+const setTool=t=>{tool=t;cal=null;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));draw()};
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{setTool(b.dataset.t);say({fill:'Кликни по полу.',scale:'Два клика по известному размеру, потом введи миллиметры.',wall:'Тяни линию (Shift — под любым углом).',erase:'Тяни рамку: линии внутри сотрутся.',door:'Тяни рамку на месте проёма: стена внутри прорежется, сверху будет перемычка. Клик по оранжевому — убрать.',start:'Кликни, где встать.'}[tool])});
+$('#undo').onclick=()=>{ops.pop();build();draw()};
+$('#auto').onclick=e=>{autoOn=!autoOn;e.target.classList.toggle('on',autoOn);build();draw()};
+$('#bdim').onclick=e=>{bdOn=!bdOn;e.target.classList.toggle('on',bdOn);mesh();autosave()};
+$('#dims').onclick=e=>{dimOn=!dimOn;e.target.classList.toggle('on',dimOn);draw()};
+['H','D','E','F'].forEach(i=>$('#'+i).oninput=()=>{mesh();autosave()});
+function openFile(f){if(!f)return;const rd=new FileReader();
+ if(/\.json$/i.test(f.name)){rd.onload=()=>{try{const p=JSON.parse(rd.result);if(p.girth&&p.height){const old=BODY;BODY={...BODY0,...p};try{makeBody()}catch(x){BODY=old;parts=null;throw x}autosave();say('Размеры посетителя загружены.');return}if(!p.image)throw 0;fileHandle=null;load(p.image,p)}catch(e){say('Это не файл проекта.')}};rd.readAsText(f)}
+ else if(f.type.startsWith('image')){rd.onload=()=>{fileHandle=null;load(rd.result)};rd.readAsDataURL(f)}else say('PDF и DWG пока сохрани в PNG.')}
+$('#file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
+const project=()=>({v:2,image:imgURL,ops,mm,roles,thin:$('#thin').value,small:$('#small').value,auto:autoOn,H:$('#H').value,D:$('#D').value,E:$('#E').value,F:$('#F').value,bd:bdOn,nur:nurses.length>0,ar:arOn,meas,measMm:mm,fm:$('#fm').value,V:$('#V').value,body:BODY,me});
+async function save(){const text=JSON.stringify(project());
+ if(window.showSaveFilePicker)try{if(!fileHandle)fileHandle=await showSaveFilePicker({suggestedName:'plan.json',types:[{description:'Проект',accept:{'application/json':['.json']}}]});
+  const w=await fileHandle.createWritable();await w.write(text);await w.close();say('Сохранено: '+fileHandle.name);return}catch(e){if(e.name==='AbortError')return;fileHandle=null}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download='plan.json';a.click();say('Проект скачан: plan.json')}
+$('#save').onclick=save;
+/* автосохранение в браузере */
+const db=new Promise(ok=>{try{const r=indexedDB.open('planohod',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch(e){ok(null)}});
+let timer;function autosave(){clearTimeout(timer);timer=setTimeout(async()=>{const d=await db;if(d&&ready)try{d.transaction('s','readwrite').objectStore('s').put(JSON.stringify(project()),'last')}catch(e){}},500)}
+async function restore(){const d=await db;return new Promise(ok=>{if(!d)return ok(null);try{const r=d.transaction('s').objectStore('s').get('last');r.onsuccess=()=>{try{ok(JSON.parse(r.result))}catch(e){ok(null)}};r.onerror=()=>ok(null)}catch(e){ok(null)}})}
+['thin','small'].forEach(i=>$('#'+i).onchange=()=>{rebuildInk();build();draw()});
+$('#clean').onclick=e=>{cleanOn=!cleanOn;e.target.classList.toggle('on',cleanOn);draw()};
+$('#fm').onchange=e=>{e.target.blur();autosave()};
+$('#demo').onclick=()=>{if(confirm('Загрузить демо-план? Несохранённые правки пропадут.')){fileHandle=null;load(DEMO,null,true)}};
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();openFile(e.dataTransfer.files[0])});
+document.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>b.blur()));
+
+/* ---------- 3D ---------- */
+const gl=G.getContext('webgl',{antialias:true});let prog,buf,count=0;
+if(gl){const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
+prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,`attribute vec3 p;attribute vec2 u,s;attribute float t;uniform mat4 M;varying vec2 U,S;varying float T;void main(){U=u;S=s;T=t;gl_Position=M*vec4(p,1.);}`));
+gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 U,S;varying float T;uniform sampler2D tx;uniform float fm;void main(){vec3 c;float e;
+if(T>19.5){c=texture2D(tx,U).rgb;e=1.;}
+else if(T>1.5){float k=floor(T);c=k<2.5?vec3(.80,.60,.47):k<3.5?vec3(.16,.34,.55):k<4.5?vec3(.17,.17,.19):k<5.5?vec3(.13,.09,.07):k<6.5?vec3(.82,.30,.12):k<7.5?vec3(.97,.97,.95):k<8.5?vec3(.10,.62,.62):k<9.5?vec3(.78,.08,.14):vec3(.86,.66,.28);c*=fract(T)+.08;e=1.;}
+else if(T<0.){vec2 f=abs(fract(U+.5)-.5);e=min(f.x,f.y);c=T<-1.5?vec3(.82):vec3(.42,.40,.36);if(T>-1.5&&fm>.5){c=texture2D(tx,U/S).rgb*.88;}else if(e<.008)c*=.65;}
+else{c=vec3(.86,.83,.76)*T;}gl_FragColor=vec4(c,1.);}`));
+gl.linkProgram(prog);gl.useProgram(prog);buf=gl.createBuffer()}
+const tex=[];function floorTexture(src,k){if(!gl)return;const c=document.createElement('canvas'),n=Math.min(4096,gl.getParameter(gl.MAX_TEXTURE_SIZE));c.width=c.height=n;c.getContext('2d').drawImage(src,0,0,n,n);
+ if(!tex[k])tex[k]=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex[k]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,c);gl.generateMipmap(gl.TEXTURE_2D);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ const a=gl.getExtension('EXT_texture_filter_anisotropic');if(a)gl.texParameterf(gl.TEXTURE_2D,a.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(a.MAX_TEXTURE_MAX_ANISOTROPY_EXT)))}
+const val=i=>parseFloat($('#'+i).value)||({H:3.5,D:2.1,E:1.65,F:65})[i];
+function mesh(){if(!gl)return;const v=[],M=mm/1000,H=val('H'),D=Math.min(val('D'),H),E=.006;
+ const quad=(P4,t)=>{for(const i of[0,1,2,0,2,3])v.push(...P4[i],0,0,1,1,t)};
+ const wall=(a,b,y0,y1)=>{const ax=a[0]*M,az=a[1]*M,bx=b[0]*M,bz=b[1]*M,L=Math.hypot(bx-ax,bz-az),sh=.62+.38*Math.abs((bx-ax)/(L||1));quad([[ax,y0,az],[bx,y0,bz],[bx,y1,bz],[ax,y1,az]],sh)};
+ /* тёмное ребро: тонкий брусок от точки p до q */
+ const edge=(p,q)=>{const d=[q[0]-p[0],q[1]-p[1],q[2]-p[2]],len=Math.hypot(...d);if(len<1e-4)return;const n=d.map(c=>c/len),up=Math.abs(n[1])>.9?[1,0,0]:[0,1,0];
+  const cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],s=cr(n,up),sl=Math.hypot(...s),u=s.map(c=>c/sl*E),w=cr(n,u);
+  const C=[[1,1],[-1,1],[-1,-1],[1,-1]].map(([i,k])=>[u[0]*i+w[0]*k,u[1]*i+w[1]*k,u[2]*i+w[2]*k]),add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+  for(let i=0;i<4;i++)quad([add(p,C[i]),add(q,C[i]),add(q,C[(i+1)%4]),add(p,C[(i+1)%4])],.08)};
+ const P3=(a,y)=>[a[0]*M,y,a[1]*M];
+ if(polys.length){const w=W*M,h=Ht*M;for(const[y,t]of[[0,-1],[H,-2]])for(const i of[[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]])v.push(i[0]*w,y,i[1]*h,i[0]*w,i[1]*h,w,h,t);
+  const split=D<H&&lintels.length&&upPolys.length,low=split?D:H,top=split?upPolys:polys;
+  for(const p of polys)p.forEach((a,i)=>{const b=p[(i+1)%p.length];wall(a,b,0,low);edge(P3(a,0),P3(b,0));edge(P3(a,0),P3(a,low))});
+  for(const p of top)p.forEach((a,i)=>{const b=p[(i+1)%p.length];if(split){wall(a,b,D,H);edge(P3(a,D),P3(a,H))}edge(P3(a,H),P3(b,H))});
+  if(split){
+   /* линия на высоте проёма нужна только там, где низ и верх стены не совпадают */
+   const lines=new Map(),put=(ps,bit)=>{for(const p of ps)p.forEach((a,i)=>{const b=p[(i+1)%p.length],k=a[0]===b[0]?0:a[1]===b[1]?1:-1;if(k<0){if(bit===1)edge(P3(a,D),P3(b,D));return}
+     const key=k+':'+a[k];if(!lines.has(key))lines.set(key,[]);const o=1-k;lines.get(key).push([Math.min(a[o],b[o]),1,bit],[Math.max(a[o],b[o]),-1,bit])})};
+   put(polys,1);put(upPolys,2);
+   for(const[key,ev]of lines){const[k,c]=key.split(':').map(Number);ev.sort((a,b)=>a[0]-b[0]);const n={1:0,2:0};let from=null;
+    for(let i=0;i<ev.length;){const x=ev[i][0],was=(n[1]>0)!==(n[2]>0);while(i<ev.length&&ev[i][0]===x){n[ev[i][2]]+=ev[i][1];i++}const is=(n[1]>0)!==(n[2]>0);
+     if(!was&&is)from=x;if(was&&!is){const pt=t=>k?[t,c]:[c,t];edge(P3(pt(from),D),P3(pt(x),D))}}}
+   /* низ перемычек: разница масок, собранная в прямоугольники */
+   const U=raster(polys),df=new Uint8Array(W*Ht);for(let i=0;i<W*Ht;i++)df[i]=U[i]&&!upper[i]?1:0;
+   for(let y=0;y<Ht;y++)for(let x=0;x<W;x++){if(!df[y*W+x])continue;let x1=x;while(x1<W&&df[y*W+x1])x1++;let y1=y+1;
+    grow:while(y1<Ht){for(let u=x;u<x1;u++)if(!df[y1*W+u])break grow;y1++}for(let q=y;q<y1;q++)df.fill(0,q*W+x,q*W+x1);
+    quad([[x*M,D,y*M],[x1*M,D,y*M],[x1*M,D,y1*M],[x*M,D,y1*M]],.5)}}}
+ count=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);baseboard();areas()}
+/* длины стен там, где был бы плинтус */
+let bdOn=false,bdBuf=null,bdTex=null,bdCount=0;
+function baseboard(){bdCount=0;if(!gl||!bdOn||!polys.length)return;const M=mm/1000,list=[],ids=new Map(),N=2048,cw=204,ch=48,cols=Math.floor(N/cw),max=cols*Math.floor(N/ch);
+ for(const p of polys)p.forEach((a,i)=>{const b=p[(i+1)%p.length],len=Math.hypot(b[0]-a[0],b[1]-a[1])*mm;if(len<300)return;const t=String(Math.round(len/10)*10);if(!ids.has(t)){if(ids.size>=max)return;ids.set(t,ids.size)}list.push([a,b,len/1000,ids.get(t)])});
+ const c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d');x.fillStyle='#111';x.fillRect(0,0,N,N);x.fillStyle='#fd0';x.font='bold 40px monospace';x.textAlign='center';x.textBaseline='middle';
+ for(const[t,k]of ids)x.fillText(t,(k%cols+.5)*cw,(Math.floor(k/cols)+.5)*ch+2);
+ const v=[];for(const[a,b,L,k]of list){const ux=(b[0]-a[0])*M/L,uz=(b[1]-a[1])*M/L,nx=-uz,nz=ux,w=Math.min(.42,L*.9),h=w*ch/cw,n=Math.max(1,Math.round(L/4));
+  const u0=(k%cols)*cw/N,u1=u0+cw/N,v0=Math.floor(k/cols)*ch/N,v1=v0+ch/N;
+  for(let j=0;j<n;j++){const m=L*(j+.5)/n,P=(d,y,u,t)=>[a[0]*M+ux*(m+d)+nx*.008,y,a[1]*M+uz*(m+d)+nz*.008,u,t,1,1,20],
+   q=[P(-w/2,.012,u0,v1),P(w/2,.012,u1,v1),P(w/2,.012+h,u1,v0),P(-w/2,.012+h,u0,v0)];for(const i of[0,1,2,0,2,3])v.push(...q[i])}}
+ if(!bdTex){bdTex=gl.createTexture();bdBuf=gl.createBuffer()}gl.bindTexture(gl.TEXTURE_2D,bdTex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,c);gl.generateMipmap(gl.TEXTURE_2D);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ const an=gl.getExtension('EXT_texture_filter_anisotropic');if(an)gl.texParameterf(gl.TEXTURE_2D,an.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+ bdCount=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,bdBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW)}
+function render(){if(!gl)return;const d=devicePixelRatio,w=G.clientWidth*d|0,h=G.clientHeight*d|0;if(G.width!==w||G.height!==h){G.width=w;G.height=h}
+ gl.viewport(0,0,w,h);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);if(!count)return;gl.enable(gl.DEPTH_TEST);
+ const P=viewpoint(),ex=P.x,ey=P.y,ez=P.z,f=1/Math.tan(val('F')*Math.PI/360),asp=w/h,n=.03,fa=200;
+ const cy=Math.cos(P.a),sy=Math.sin(P.a),cp=Math.cos(P.p),sp=Math.sin(P.p);
+ const F=[cy*cp,sp,sy*cp],R=[-sy,0,cy],U=[-cy*sp,cp,-sy*sp],E=[ex,ey,ez],dot=a=>a[0]*E[0]+a[1]*E[1]+a[2]*E[2];
+ /* вертикальный угол = обзор */
+ const A=(fa+n)/(fa-n),B=-2*fa*n/(fa-n),mx=[];for(let c=0;c<3;c++)mx.push(R[c]*f/asp,U[c]*f,F[c]*A,F[c]);mx.push(-dot(R)*f/asp,-dot(U)*f,-dot(F)*A+B,-dot(F));
+ const body=[];if(vis&&cam!==2){if(rul){const f=-parts.p.farm.reduce((m,t)=>Math.min(m,t[0][1]),0);parts.p.tape=parts.p.tape&&parts.p.tape.length?parts.p.tape:tube([[-f+.02,.045,.03,.035],[-f+.095,.045,.03,.035]],6,8);gest={'-1':null,'1':cur?[1.45,.15]:[.25,1.2],tape:true}}body.push(bodyVerts());gest=null}for(const n of nurses)body.push(nurseVerts(n));scene(mx,body)}
+/* сама сцена: общая для экрана и для каждого глаза в шлеме */
+function scene(mx,bodies){
+ const fm=+$('#fm').value;gl.uniform1f(gl.getUniformLocation(prog,'fm'),fm);if(fm)gl.bindTexture(gl.TEXTURE_2D,tex[fm-1]);gl.uniformMatrix4fv(gl.getUniformLocation(prog,'M'),false,new Float32Array(mx));gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+ const bind=()=>[['p',3,0],['u',2,12],['s',2,20],['t',1,28]].forEach(([nm,s,o])=>{const l=gl.getAttribLocation(prog,nm);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,s,gl.FLOAT,false,32,o)});
+ bind();gl.drawArrays(gl.TRIANGLES,0,count);
+ if(bdOn&&bdCount){gl.bindTexture(gl.TEXTURE_2D,bdTex);gl.bindBuffer(gl.ARRAY_BUFFER,bdBuf);bind();gl.drawArrays(gl.TRIANGLES,0,bdCount)}
+ if(arOn){for(const q of arPages){gl.bindTexture(gl.TEXTURE_2D,q.tex);gl.bindBuffer(gl.ARRAY_BUFFER,q.buf);bind();gl.drawArrays(gl.TRIANGLES,0,q.count)}if(arLines){gl.bindBuffer(gl.ARRAY_BUFFER,arBuf);bind();gl.drawArrays(gl.TRIANGLES,0,arLines)}}
+ for(const v of bodies){if(!bbuf)bbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bbuf);gl.bufferData(gl.ARRAY_BUFFER,v,gl.DYNAMIC_DRAW);bind();gl.drawArrays(gl.TRIANGLES,0,v.length/8)}}
+
+/* ---------- посетитель ---------- */
+const BODY0={"units":"cm, kg","height":178,"weight":76,"girth":{"neck":38,"shoulders":112,"chest":100,"waist":85,"hips":97,"thigh":55,"calf":37,"biceps":32,"forearm":27,"wrist":17},"length":{"inseam":82,"torsoNeckToTailbone":60,"armAxillaToWrist":47},"frontWidthEstimate":{"shouldersWithDeltoids":45,"chest":33,"waist":29,"hips":33,"oneThigh":16}};
+let lastR=220,BODY=BODY0,parts=null,vis=null,nav=null,cam=0,bbuf=null;
+/* глубина эллипса по обхвату и ширине спереди (полуоси, м) */
+function depth(girth,a){let lo=.01,hi=.4;for(let i=0;i<30;i++){const b=(lo+hi)/2,h=((a-b)/(a+b))**2,P=Math.PI*(a+b)*(1+3*h/(10+Math.sqrt(4-3*h)));if(P>girth)hi=b;else lo=b}return lo}
+/* труба из эллиптических сечений: [y, полуширина, полуглубина, смещение вперёд] */
+function tube(rings,col,N=10){const v=[],pt=(r,i)=>{const a=i/N*2*Math.PI;return[(r[3]||0)+Math.cos(a)*r[2],r[0],Math.sin(a)*r[1]]};
+ const tri=(a,b,c,i)=>{const an=(i+.5)/N*2*Math.PI,sh=.72+.27*Math.cos(an-.8);v.push([a,b,c,col+sh*.98])};
+ for(let k=0;k<rings.length-1;k++)for(let i=0;i<N;i++){const a=pt(rings[k],i),b=pt(rings[k],i+1),c=pt(rings[k+1],i+1),d=pt(rings[k+1],i);tri(a,b,c,i);tri(a,c,d,i)}
+ for(const r of[rings[0],rings[rings.length-1]])for(let i=0;i<N;i++)tri([r[3]||0,r[0],0],pt(r,i),pt(r,i+1),i);return v}
+function makeBody(){const B=BODY,g=B.girth,L=B.length,F=B.frontWidthEstimate,H=B.height/100,k=H/1.83,c=x=>x/100,R=x=>c(x)/(2*Math.PI);
+ const SKIN=2,SHIRT=3,PANTS=4,HAIR=5,SHOE=6;
+ const hipY=c(L.inseam)+.05*k,crotch=c(L.inseam),neckY=crotch+c(L.torsoNeckToTailbone)*1.05,shY=neckY-.06*k,knee=crotch*.56,ankle=.085*k;
+ const el=(girth,w)=>{const a=c(w)/2;return[a,depth(c(girth),a)]};
+ const hp=el(g.hips,F.hips),wa=el(g.waist,F.waist),ch=el(g.chest,F.chest),sw=c(F.shouldersWithDeltoids)/2;
+ const rb=R(g.biceps),rf=R(g.forearm),rw=R(g.wrist),rn=R(g.neck),rt=c(F.oneThigh)/2,dt=depth(c(g.thigh),rt),rc=R(g.calf),at=sw-rb*1.12;
+ const upper=neckY-hipY,arm=c(L.armAxillaToWrist),uA=arm*.46+.09*k,fA=arm*.54;
+ const part={};
+ part.pelvis=tube([[crotch-.01,hp[0]*.55,hp[1]*.7],[hipY,...hp],[hipY+.09*k,(hp[0]+wa[0])/2,(hp[1]+wa[1])/2]],PANTS,12);
+ part.torso=tube([[hipY+.08*k,(hp[0]+wa[0])/2,(hp[1]+wa[1])/2],[hipY+upper*.32,...wa],[hipY+upper*.66,...ch,.008],[hipY+upper*.8,at-rb*.55,ch[1]*.92],[shY-.045*k,at+rb*.15,ch[1]*.74],[shY,at-rb*.2,ch[1]*.6],[neckY,rn*1.5,rn*1.15],[neckY+.012,rn,rn]],SHIRT,12);
+ part.neck=tube([[neckY,rn,rn],[H-.215*k,rn*.9,rn*.9]],SKIN);
+ part.head=tube([[H-.235*k,.035,.045,.02],[H-.19*k,.062,.082,.012],[H-.12*k,.077,.097],[H-.075*k,.078,.1],[H-.07*k,.078,.1]],SKIN,12)
+  .concat(tube([[H-.07*k,.08,.102],[H-.03*k,.07,.09],[H,.025,.035]],HAIR,12))
+  .concat(tube([[H-.15*k,.012,.012,.1],[H-.115*k,.008,.008,.098]],SKIN,6));
+ part.uarm=tube([[.012,rb*.45,rb*.55],[-.025*k,rb*.92,rb],[-.06*k,rb*1.12,rb*1.15],[-.1*k,rb*.95,rb]],SHIRT).concat(tube([[-.1*k,rb*.88,rb*.92],[-uA*.62,rb,rb*1.04],[-uA,rf*.8,rf*.8]],SKIN));
+ part.farm=tube([[.01,rf*.82,rf*.82],[-fA*.28,rf,rf],[-fA,rw*1.1,rw*.85]],SKIN).concat(tube([[-fA,rw,rw*.7],[-fA-.08*k,.027,.047],[-fA-.175*k,.016,.028]],SKIN,8));
+ const T=hipY-knee,S=knee-ankle;
+ part.thigh=tube([[.04,rt*.95,dt],[-.08*k,rt,dt],[-T*.55,rt*.88,dt*.9]],PANTS).concat(tube([[-T*.55,rt*.8,dt*.82],[-T*.85,rt*.62,dt*.64],[-T,rt*.66,dt*.7]],PANTS));
+ part.shin=tube([[.01,rt*.64,dt*.66],[-S*.28,rc,rc*1.04,-.008],[-S*.7,rc*.68,rc*.7],[-S,rc*.62,rc*.62]],PANTS);
+ part.foot=tube([[.015,.042,.05,.01],[-ankle*.5,.05,.115,.05],[-ankle,.052,.135,.065]],SHOE,10);
+ parts={p:part,hipY,shY,at,uA,T,S,ankle,hx:hp[0]-rt*.98,H,sw};}
+/* x вперёд, y вверх, z вправо */
+const rot=(p,a)=>[p[0]*Math.cos(a)-p[1]*Math.sin(a),p[0]*Math.sin(a)+p[1]*Math.cos(a),p[2]];
+function pose(ph,w){const P=parts,tris=[];
+ const add=(m,f)=>{for(const t of m)tris.push([f(t[0]),f(t[1]),f(t[2]),t[3]])};
+ const legs=[-1,1].map(s=>{const q=ph+(s>0?Math.PI:0),hip=.42*Math.sin(q)*w,kn=-(Math.max(0,Math.cos(q))*1.0+.06+.12*Math.max(0,Math.sin(2*q-Math.PI)))*w;
+  const K=rot([0,-P.T,0],hip),A=rot([0,-P.S,0],hip+kn);return{s,hip,kn,K,A,low:P.hipY+K[1]+A[1]-P.ankle}});
+ const dy=-Math.min(...legs.map(l=>l.low)),lean=-.04*w,twist=.07*Math.sin(ph)*w;
+ const at=(o,a)=>p=>{const r=rot(p,a);return[r[0]+o[0],r[1]+o[1]+dy,r[2]+o[2]]};
+ for(const l of legs){const o=[0,P.hipY,l.s*P.hx];add(P.p.thigh,at(o,l.hip));const K=[o[0]+l.K[0],o[1]+l.K[1],o[2]];add(P.p.shin,at(K,l.hip+l.kn));
+  const A=[K[0]+l.A[0],K[1]+l.A[1],K[2]];add(P.p.foot,at(A,(l.hip+l.kn)*.25))}
+ const up=p=>{const r=rot([p[0],p[1]-P.hipY,p[2]],lean),y=r[1],k=Math.max(0,Math.min(1,y/(P.shY-P.hipY))),a=twist*k;return[r[0]*Math.cos(a)-r[2]*Math.sin(a),y+P.hipY+dy,r[0]*Math.sin(a)+r[2]*Math.cos(a)]};
+ add(P.p.pelvis,at([0,0,0],0));add(P.p.torso,up);add(P.p.neck,up);add(P.p.head,up);
+ for(const s of[-1,1]){const sw=(s>0?1:-1)*.38*Math.sin(ph)*w,el=.18+(.16+.14*Math.sin(ph*1)*s)*w,spread=s*.075;
+  const shoulder=[0,P.shY-.035,s*P.at],g=gest&&gest[s],sw2=g?g[0]:sw,el2=g?g[1]:el;
+  const out=p=>[p[0],p[1],p[2]-p[1]*spread];
+  const U=p=>{const r=rot(out(p),sw2);return up([r[0]+shoulder[0],r[1]+shoulder[1],r[2]+shoulder[2]])};
+  add(P.p.uarm,U);const F=p=>{const r=rot(p,el2);return U([r[0],r[1]-P.uA,r[2]])};add(P.p.farm,F);if(gest&&gest.item&&s<0)add(P.p.item,F);if(gest&&gest.tape&&s>0&&P.p.tape)add(P.p.tape,F)}
+ return tris}
+
+/* расстояние до ближайшей стены, мм */
+function buildNav(){const D=new Float32Array(W*Ht);for(let i=0;i<W*Ht;i++)D[i]=solid[i]?0:1e9;const q=Math.SQRT2;
+ for(let y=1;y<Ht-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;D[i]=Math.min(D[i],D[i-1]+1,D[i-W]+1,D[i-W-1]+q,D[i-W+1]+q)}
+ for(let y=Ht-2;y>0;y--)for(let x=W-2;x>0;x--){const i=y*W+x;D[i]=Math.min(D[i],D[i+1]+1,D[i+W]+1,D[i+W+1]+q,D[i+W-1]+q)}
+ const c=Math.max(1,60/mm),gw=Math.floor(W/c),gh=Math.floor(Ht/c),cl=new Float32Array(gw*gh);
+ for(let y=0;y<gh;y++)for(let x=0;x<gw;x++)cl[y*gw+x]=D[Math.floor((y+.5)*c)*W+Math.floor((x+.5)*c)]*mm;
+ nav={D,c,gw,gh,cl,seen:new Float32Array(gw*gh),r:0}}
+const cellPt=i=>[(i%nav.gw+.5)*nav.c,(Math.floor(i/nav.gw)+.5)*nav.c];
+function dijkstra(s){const{gw,gh,cl,r}=nav,d=new Float32Array(gw*gh).fill(Infinity),prev=new Int32Array(gw*gh).fill(-1),heap=[[0,s]],list=[];d[s]=0;
+ const push=e=>{heap.push(e);let i=heap.length-1;while(i){const p=(i-1)>>1;if(heap[p][0]<=e[0])break;heap[i]=heap[p];i=p}heap[i]=e};
+ const pop=()=>{const top=heap[0],e=heap.pop();if(heap.length){let i=0;for(;;){let j=2*i+1;if(j>=heap.length)break;if(j+1<heap.length&&heap[j+1][0]<heap[j][0])j++;if(heap[j][0]>=e[0])break;heap[i]=heap[j];i=j}heap[i]=e}return top};
+ while(heap.length){const[k,i]=pop();if(k>d[i]+.001)continue;list.push(i);const x=i%gw,y=i/gw|0;
+  for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){const u=x+dx,v=y+dy;if((!dx&&!dy)||u<0||v<0||u>=gw||v>=gh)continue;const j=v*gw+u;if(cl[j]<r)continue;
+   const n=d[i]+Math.hypot(dx,dy)*(1+Math.max(0,500-cl[j])/90);if(n<d[j]){d[j]=n;prev[j]=i;push([n,j])}}}
+ return{d,prev,list}}
+function nearCell(x,y){let best=-1,bd=1e18;for(let i=0;i<nav.cl.length;i++){if(nav.cl[i]<nav.r)continue;const p=cellPt(i),d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;best=i}}return best}
+function clearLine(a,b){const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1]))||1;for(let i=0;i<=n;i++){const x=Math.floor(a[0]+(b[0]-a[0])*i/n),y=Math.floor(a[1]+(b[1]-a[1])*i/n);if(nav.D[y*W+x]*mm<Math.max(nav.r,320))return false}return true}
+function plan(){const s=nearCell(vis.x,vis.y);if(s<0)return false;const T=dijkstra(s),good=T.list.filter(i=>nav.cl[i]>=Math.min(400,nav.r+120)&&T.d[i]*nav.c*mm>1500);
+ const pool=good.length?good:T.list;if(pool.length<2)return false;
+ /* идём туда, где ещё не были */
+ let t=pool[0],score=1e18;for(let k=0;k<60;k++){const i=pool[Math.random()*pool.length|0],v=nav.seen[i]+Math.random()*.5;if(v<score){score=v;t=i}}
+ const cells=[];for(let i=t;i>=0;i=T.prev[i])cells.push(i);cells.reverse();const pts=cells.map(cellPt),path=[];
+ let a=[vis.x,vis.y],i=0;while(i<pts.length-1){let j=Math.min(pts.length-1,i+40);while(j>i+1&&!clearLine(a,pts[j]))j--;path.push(pts[j]);a=pts[j];i=j}
+ const R=1500/mm;for(let n=0;n<nav.seen.length;n++){const p=cellPt(n),q=cellPt(t);if(Math.hypot(p[0]-q[0],p[1]-q[1])<R)nav.seen[n]+=1}
+ vis.path=path;return true}
+function spawn(){if(!polys.length){say('Сначала залей пол.');return false}if(!parts)makeBody();buildNav();
+ const want=[me.x+Math.cos(me.a)*2200/mm,me.y+Math.sin(me.a)*2200/mm];let note='';
+ /* сначала по настоящей ширине плеч; если мешают узкие двери, боком */
+ const full=Math.round(parts.sw*1000);let best=null;
+ for(const r of[full,170]){nav.r=r;const s=nearCell(me.x,me.y);if(s<0)continue;const T=dijkstra(s);if(!best||T.list.length>best.n*1.15)best={r,n:T.list.length,T}}
+ if(!best){say('Здесь посетителю тесно: проверь масштаб и проёмы.');return false}nav.r=best.r;lastR=best.r;
+ if(best.r<full)note=` Часть проёмов уже плеч (${(full*2/10).toFixed(0)} см), их он проходит впритирку.`;
+ let t=best.T.list[0],bd=1e18;for(const i of best.T.list){const p=cellPt(i),d=Math.hypot(p[0]-want[0],p[1]-want[1]);if(d<bd){bd=d;t=i}}
+ const p=cellPt(t);vis={x:p[0],y:p[1],a:me.a+Math.PI,ph:0,w:0,wait:1,path:[]};say('Посетитель вышел гулять. V меняет камеру.'+note);return true}
+function stepVisitor(dt){if(!vis)return;
+ if(!nav){if(free(vis.x,vis.y,170)){buildNav();nav.r=lastR;vis.path=[]}else{const m=vis.manual;if(!spawn()){setVisitor(false);return}if(m)setDrive(true)}}
+ if(vis.manual){driveStep(dt);return}
+ const speed=(parseFloat($('#V').value)||4.8)/3.6,stride=.83*parts.H;let moving=false;
+ if(vis.wait>0)vis.wait-=dt;else if(!vis.path.length){if(!plan())vis.wait=2}else{let left=speed*1000/mm*dt;moving=true;
+  while(left>0&&vis.path.length){const[tx,ty]=vis.path[0],d=Math.hypot(tx-vis.x,ty-vis.y);
+   if(d>1e-6){let da=Math.atan2(ty-vis.y,tx-vis.x)-vis.a;da=Math.atan2(Math.sin(da),Math.cos(da));vis.a+=da*Math.min(1,dt*9);if(Math.abs(da)>1.2){left=0;break}}
+   const s=Math.min(d,left);if(d>1e-6){vis.x+=(tx-vis.x)/d*s;vis.y+=(ty-vis.y)/d*s}left-=s;vis.ph+=s*mm/1000/stride*2*Math.PI;if(s>=d-1e-6)vis.path.shift()}
+  if(!vis.path.length)vis.wait=.8+Math.random()*2}
+ vis.w+=((moving?1:0)-vis.w)*Math.min(1,dt*7)}
+function bodyVerts(){const v=[],M=mm/1000,c=Math.cos(vis.a),s=Math.sin(vis.a),ox=vis.x*M,oz=vis.y*M;
+ for(const t of pose(vis.ph,vis.w))for(let i=0;i<3;i++){const p=t[i];v.push(ox+p[0]*c-p[2]*s,p[1],oz+p[0]*s+p[2]*c,0,0,1,1,t[3])}return new Float32Array(v)}
+function setVisitor(on){if(on){if(!spawn())return}else vis=null;$('#vis').classList.toggle('on',!!vis);$('#drive').classList.remove('on');if(!vis)cam=0;camText();draw()}
+/* режим управления: ты ведёшь посетителя, камера сзади */
+function setDrive(on){if(on){const fresh=!vis;if(fresh){setVisitor(true);if(!vis)return;vis.a=me.a}vis.manual=true;vis.look=vis.a;vis.tilt=0;vis.path=[];vis.wait=0;if(!cam)cam=1;
+  say('Управление: W S вперёд и назад, A D вбок, мышь или стрелки поворот, Shift бегом. C снова отпустит гулять.')}
+ else if(vis){vis.manual=false;vis.path=[];vis.wait=.5;say('Посетитель снова гуляет сам.')}
+ $('#drive').classList.toggle('on',!!(vis&&vis.manual));camText();draw()}
+function driveStep(dt){const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ vis.look+=((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0))*2.2*dt;
+ const run=keys.ShiftLeft||keys.ShiftRight,speed=(parseFloat($('#V').value)||4.8)/3.6*(run?2:1),stride=.83*parts.H*(run?1.35:1),x0=vis.x,y0=vis.y;
+ if(f||s){const l=speed*1000/mm*dt/Math.hypot(f,s),dx=(Math.cos(vis.look)*f-Math.sin(vis.look)*s)*l,dy=(Math.sin(vis.look)*f+Math.cos(vis.look)*s)*l,n=Math.ceil(Math.hypot(dx,dy))||1;
+  for(let i=0;i<n;i++){if(free(vis.x+dx/n,vis.y,180))vis.x+=dx/n;if(free(vis.x,vis.y+dy/n,180))vis.y+=dy/n}}
+ const d=Math.hypot(vis.x-x0,vis.y-y0),moving=d>1e-3;
+ /* пятясь, он смотрит вперёд и шагает задом */
+ const back=f<0,face=(f||s)?vis.look+Math.atan2(back?-s:s,Math.abs(f)):vis.look,da=Math.atan2(Math.sin(face-vis.a),Math.cos(face-vis.a));vis.a+=da*Math.min(1,dt*10);
+ vis.ph+=(back?-1:1)*d*mm/1000/stride*2*Math.PI;vis.w+=((moving?(run?1.25:1):0)-vis.w)*Math.min(1,dt*8)}
+function camText(){$('#cam').textContent='Камера: '+['моя','за ним','его глазами'][cam]}
+/* откуда смотрим */
+function viewpoint(){const M=mm/1000;if(!vis||!cam)return{x:me.x*M,y:val('E'),z:me.y*M,a:me.a,p:me.p};
+ if(cam===2){const h=parts.H-.12,a=vis.manual?vis.look:vis.a;return{x:vis.x*M+Math.cos(a)*.12,y:h,z:vis.y*M+Math.sin(a)*.12,a,p:vis.manual?vis.tilt:-.06}}
+ const a=vis.look,H=val('H');let d=0;while(d<2.4){const n=d+.05,u=Math.floor(vis.x-Math.cos(a)*(n+.15)/M),w=Math.floor(vis.y-Math.sin(a)*(n+.15)/M);if(u<0||w<0||u>=W||w>=Ht||solid[w*W+u])break;d=n}
+ const y=Math.min(H-.15,val('D')-.12,2.0),aim=vis.manual?1.35:1.15;return{x:vis.x*M-Math.cos(a)*d,y,z:vis.y*M-Math.sin(a)*d,a,p:-Math.atan2(y-aim,Math.max(d,.5))+(vis.manual?vis.tilt:0)}}
+$('#vis').onclick=()=>setVisitor(!vis);
+$('#cam').onclick=()=>{if(!vis){setVisitor(true);if(!vis)return;cam=1}else cam=vis.manual?3-cam:(cam+1)%3;camText()};
+$('#drive').onclick=()=>{setDrive(!(vis&&vis.manual));if(vis&&vis.manual)lock()};
+
+/* ---------- медсёстры ---------- */
+let nurses=[],mapVer=0,gest=null;
+function nurseBody(hair,pony){const H=1.72,SKIN=2,WHITE=7,TEAL=8,RED=9,EYE=5,k=H/1.72;
+ const hipY=.93,knee=.49,ankle=.08,shY=1.40,neckY=1.45,T=hipY-knee,S=knee-ankle,at=.158,uA=.28,fA=.25,p={};
+ p.pelvis=tube([[.70,.166,.118],[.80,.172,.124],[.91,.180,.130,-.012],[.99,.150,.105,-.004],[1.05,.108,.080]],WHITE,14)
+  .concat(tube([[.70,.169,.121],[.725,.17,.122]],TEAL,14));
+ p.torso=tube([[1.04,.108,.080],[1.09,.103,.078],[1.17,.120,.090,.008],[1.25,.138,.112,.030],[1.30,.140,.100,.022],[1.37,.158,.078],[shY,.150,.062],[neckY,.062,.050],[neckY+.012,.040,.040]],WHITE,14)
+  .concat(tube([[1.035,.112,.084],[1.07,.109,.082]],TEAL,14));
+ p.neck=tube([[neckY,.038,.038],[1.54,.034,.036]],SKIN);
+ p.head=tube([[1.515,.026,.034,.022],[1.55,.052,.068,.014],[1.61,.068,.082,.004],[1.65,.068,.083],[1.66,.067,.083]],SKIN,12)
+  .concat(tube([[1.655,.076,.09,-.006],[1.695,.07,.082,-.008],[H,.03,.04,-.01]],hair,12))
+  .concat(tube(pony?[[1.30,.012,.014,-.12],[1.45,.036,.038,-.125],[1.60,.052,.045,-.09],[1.67,.05,.04,-.07]]:[[1.50,.058,.034,-.052],[1.56,.082,.052,-.044],[1.65,.074,.044,-.052]],hair,10))
+  .concat(tube([[1.70,.056,.05,.012],[1.755,.062,.044,.006]],WHITE,8),tube([[1.707,.058,.052,.012],[1.72,.059,.051,.011]],TEAL,8));
+ for(const z of[-.027,.027])p.head=p.head.concat(tube([[1.619,.011,.006,.081],[1.631,.011,.006,.081]],EYE,6).map(t=>t.map((q,i)=>i<3?[q[0],q[1],q[2]+z]:q)));
+ p.head=p.head.concat(tube([[1.560,.020,.007,.076],[1.572,.018,.007,.077]],RED,8));
+ p.uarm=tube([[.01,.022,.026],[-.02,.040,.042],[-.09,.033,.035]],WHITE).concat(tube([[-.09,.029,.030],[-uA,.022,.022]],SKIN));
+ p.farm=tube([[.008,.022,.022],[-.07,.026,.026],[-fA,.015,.013]],SKIN).concat(tube([[-fA,.015,.011],[-fA-.07,.022,.032],[-fA-.14,.009,.016]],SKIN,8));
+ p.thigh=tube([[.01,.074,.082],[-.12,.074,.080],[-.30,.056,.060],[-T,.039,.042]],SKIN,12);
+ p.shin=tube([[.008,.039,.042],[-S*.25,.047,.052,-.010],[-S*.65,.031,.033],[-S,.023,.025]],WHITE);
+ p.foot=tube([[.012,.027,.032],[-ankle*.5,.034,.075,.035],[-ankle,.030,.088,.040]],TEAL,10);
+ /* планшет для записей */
+ p.item=[[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]];const q=(i,j)=>[.035,-fA-.03-i*.22,-.02+j*.17];
+ p.item=[[q(0,0),q(1,0),q(1,1),EYE+.9],[q(0,0),q(1,1),q(0,1),EYE+.9]];
+ return{p,hipY,shY,at,uA,T,S,ankle,hx:.082,H,sw:.2}}
+/* временно подставляем медсестру вместо посетителя, чтобы ходить тем же маршрутизатором */
+function as(n,fn){const keep=[vis,nav,parts,lastR,gest];vis=n;nav=n.nav;parts=n.parts;lastR=n.r||220;
+ try{return fn()}finally{n.nav=nav;n.r=lastR;[vis,nav,parts,lastR,gest]=keep}}
+function makeNurse(i){const old=[vis,nav,parts,lastR],text=$('#st').textContent,mine=[me.x,me.y,me.a];vis=null;nav=null;parts=nurseBody(i?10:5,!!i);
+ const ahead=polys.length&&i?polys[polys.length*Math.random()|0][0]:null;if(ahead){me.x=ahead[0];me.y=ahead[1]}
+ let n=null;if(spawn()){n=vis;Object.assign(n,{nav,parts,r:lastR,ver:mapVer,act:'idle',t:Math.random()*9,id:i,wait:1+i*2})}
+ [vis,nav,parts,lastR]=old;[me.x,me.y,me.a]=mine;$('#st').textContent=text;return n}
+function setNurses(on){nurses=on?[makeNurse(0),makeNurse(1)].filter(Boolean):[];$('#nur').classList.toggle('on',!!nurses.length);
+ say(on?(nurses.length?'Медсёстры вышли на смену.':'Сначала залей пол.'):'Смена закончена.');draw()}
+const ACTS=['write','shelf','phone','hip','write','shelf'];
+function stepNurses(dt){for(let i=0;i<nurses.length;i++){const n=nurses[i],o=nurses[1-i];n.t+=dt;
+ if(n.ver!==mapVer){const m=makeNurse(n.id);if(!m){nurses=[];$('#nur').classList.remove('on');return}nurses[i]=m;continue}
+ const near=o&&Math.hypot(o.x-n.x,o.y-n.y)*mm;
+ /* уступает дорогу, чтобы не пройти сквозь подругу */
+ if(i&&o&&near<600&&n.path.length&&Math.cos(Math.atan2(o.y-n.y,o.x-n.x)-n.a)>.5){n.w*=Math.max(0,1-dt*8);continue}
+ const had=n.path.length;as(n,()=>stepVisitor(dt*.75));
+ if(had&&!n.path.length){n.wait=2.5+Math.random()*4;n.act=ACTS[Math.random()*ACTS.length|0]}
+ if(!n.path.length&&o&&!o.path.length&&near<1800){n.act='talk';const da=Math.atan2(o.y-n.y,o.x-n.x)-n.a;n.a+=Math.atan2(Math.sin(da),Math.cos(da))*Math.min(1,dt*4)}}}
+/* жесты рук: [плечо, локоть] для левой (-1) и правой (1) */
+function gesture(n){if(n.path.length||n.w>.3)return null;const s=Math.sin(n.t*3),q=Math.sin(n.t*9);
+ return{write:{'-1':[.35,1.35],'1':[.45,1.45+.08*q],item:true},shelf:{'-1':[.05,.2],'1':[1.9+.25*s,.35+.2*s]},phone:{'-1':[0,.2],'1':[.35,2.45]},
+  talk:{'-1':[.1,.35],'1':[.45+.25*s,1.2+.4*Math.sin(n.t*4.3)]},hip:{'-1':[-.15,.9],'1':[-.15,.9]}}[n.act]||null}
+function nurseVerts(n){return as(n,()=>{gest=gesture(n);const v=bodyVerts(),M=mm/1000,c=Math.cos(n.a),s=Math.sin(n.a),sway=Math.sin(n.ph)*.028*n.w+(n.act==='hip'&&n.w<.3?.025:0);
+ /* покачивание бёдрами */
+ for(let i=0;i<v.length;i+=8){const k=Math.max(0,1-Math.abs(v[i+1]-.95)/.6);v[i]+=-s*sway*k;v[i+2]+=c*sway*k}return v})}
+$('#nur').onclick=()=>{setNurses(!nurses.length);autosave()};
+
+/* ---------- площади поверхностей ---------- */
+let arOn=false,arPages=[],arBuf=null,arLines=0,floorRects=[],arList=[];
+const fmtA=a=>a.toFixed(2).replace('.',',')+' м²',r10=v=>Math.round(v/10)*10;
+const isSplit=(H,D)=>D<H&&lintels.length&&upPolys.length;
+/* самый большой прямоугольник в маске (внутри рамки) */
+function largest(m,x0,y0,x1,y1){const w=x1-x0,h=new Int32Array(w+1),st=new Int32Array(w+2);let best=null,ba=0;
+ for(let y=y0;y<y1;y++){for(let x=0;x<w;x++)h[x]=m[y*W+x+x0]?h[x]+1:0;let n=0;for(let x=0;x<=w;x++){const cur=x<w?h[x]:0;
+  while(n&&h[st[n-1]]>=cur){const t=st[--n],left=n?st[n-1]+1:0,a=h[t]*(x-left);if(a>ba){ba=a;best=[left+x0,y-h[t]+1,x+x0,y+1]}}st[n++]=x}}return best}
+/* каждую комнату (без дверных проёмов) режем на крупные прямоугольники */
+function splitFloor(){floorRects=[];if(!polys.length)return;const m=raster(polys);for(const L of lintels)for(let y=Math.max(0,L[1]);y<Math.min(Ht,L[3]);y++)m.fill(0,y*W+Math.max(0,L[0]),y*W+Math.min(W,L[2]));
+ const seen=new Uint8Array(W*Ht),room=new Uint8Array(W*Ht);
+ for(let s=0;s<W*Ht;s++){if(!m[s]||seen[s])continue;const q=[s];seen[s]=1;let x0=W,y0=Ht,x1=0,y1=0;
+  for(let i=0;i<q.length;i++){const c=q[i],x=c%W,y=c/W|0;x0=Math.min(x0,x);x1=Math.max(x1,x+1);y0=Math.min(y0,y);y1=Math.max(y1,y+1);for(const j of[c-1,c+1,c-W,c+W])if(m[j]&&!seen[j]){seen[j]=1;q.push(j)}}
+  if(q.length*mm*mm<4e5)continue;for(const c of q)room[c]=1;
+  for(let n=0;n<8;n++){const R=largest(room,x0,y0,x1,y1);if(!R)break;const a=(R[2]-R[0])*mm,b=(R[3]-R[1])*mm;if(Math.min(a,b)<300||a*b<3e5)break;
+   floorRects.push(R);for(let y=R[1];y<R[3];y++)room.fill(0,y*W+R[0],y*W+R[2])}
+  for(const c of q)room[c]=0}}
+/* стены: куски во всю высоту и отдельно участки над проёмами */
+function wallRects(H,D){const out=[],sp=isSplit(H,D),M=mm;
+ for(const p of polys)p.forEach((a,i)=>{const b=p[(i+1)%p.length];out.push({a,b,y0:0,y1:H})});
+ if(sp)for(const p of upPolys)p.forEach((a,i)=>{const b=p[(i+1)%p.length],k=a[0]===b[0]?0:a[1]===b[1]?1:-1;if(k<0)return;const o=1-k,s=Math.sign(b[o]-a[o]);
+  let free_=[[Math.min(a[o],b[o]),Math.max(a[o],b[o])]];
+  for(const q of polys)q.forEach((c,j)=>{const d=q[(j+1)%q.length];if(c[k]!==d[k]||Math.abs(c[k]-a[k])>2||Math.sign(d[o]-c[o])!==s)return;const lo=Math.min(c[o],d[o]),hi=Math.max(c[o],d[o]);
+   free_=free_.flatMap(([u,v])=>hi<=u||lo>=v?[[u,v]]:[[u,lo],[hi,v]].filter(([x,y])=>y-x>0))});
+  for(const[u,v]of free_){const P=t=>k?[t,a[k]]:[a[k],t];out.push({a:P(s>0?u:v),b:P(s>0?v:u),y0:D,y1:H,over:true})}});
+ return out.map(r=>({...r,len:Math.hypot(r.b[0]-r.a[0],r.b[1]-r.a[1])*M/1000})).filter(r=>r.len>=.3)}
+function areas(){arPages.forEach(p=>{gl.deleteTexture(p.tex);gl.deleteBuffer(p.buf)});arPages=[];arLines=0;arList=[];floorRects=[];if(!gl||!arOn||!polys.length)return;
+ const H=val('H'),D=Math.min(val('D'),H),M=mm/1000,N=2048,cw=256,ch=128,per=(N/cw)*(N/ch);splitFloor();
+ let page=null,n=per;const flush=()=>{if(!page)return;const tex=gl.createTexture(),buf=gl.createBuffer();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,page.c);gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const an=gl.getExtension('EXT_texture_filter_anisotropic');if(an)gl.texParameterf(gl.TEXTURE_2D,an.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(page.v),gl.STATIC_DRAW);arPages.push({tex,buf,count:page.v.length/8})};
+ /* 4 угла: лево-низ, право-низ, право-верх, лево-верх */
+ const label=(big,small,P)=>{if(n>=per){flush();const c=document.createElement('canvas');c.width=c.height=N;page={c,x:c.getContext('2d'),v:[]};n=0}
+  const x=page.x,cx=(n%(N/cw))*cw,cy=Math.floor(n/(N/cw))*ch;n++;x.fillStyle='#111';x.fillRect(cx,cy,cw,ch);x.fillStyle='#fff';x.fillRect(cx+4,cy+4,cw-8,ch-8);x.fillStyle='#111';x.textAlign='center';x.textBaseline='middle';
+  x.font='bold 46px monospace';x.fillText(big,cx+cw/2,cy+44,cw-16);x.font='30px monospace';x.fillText(small,cx+cw/2,cy+94,cw-16);
+  const u0=cx/N,u1=(cx+cw)/N,v0=cy/N,v1=(cy+ch)/N,uv=[[u0,v1],[u1,v1],[u1,v0],[u0,v0]];for(const i of[0,1,2,0,2,3])page.v.push(...P[i],...uv[i],1,1,20)};
+ const walls=wallRects(H,D);
+ for(const r of walls){const L=r.len,h=r.y1-r.y0,ux=(r.b[0]-r.a[0])*M/L,uz=(r.b[1]-r.a[1])*M/L,w=Math.min(.64,L*.85,h*1.7),hh=w/2,yc=r.over?(r.y0+r.y1)/2:Math.min(1.35,(r.y0+r.y1)/2);
+  const P=(d,y)=>[r.a[0]*M+ux*(L/2+d)-uz*.009,y,r.a[1]*M+uz*(L/2+d)+ux*.009];
+  const area=L*h,size=r10(L*1000)+'×'+r10(h*1000);arList.push({type:r.over?'over':'wall',area,L,h});label(fmtA(area),size,[P(-w/2,yc-hh/2),P(w/2,yc-hh/2),P(w/2,yc+hh/2),P(-w/2,yc+hh/2)])}
+ for(const R of floorRects){const a=(R[2]-R[0])*M,b=(R[3]-R[1])*M,w=Math.min(.9,a*.8,b*1.6),h=w/2,cx=(R[0]+R[2])/2*M,cz=(R[1]+R[3])/2*M,P=(i,j)=>[cx+i*w/2,.007,cz+j*h/2];
+  arList.push({type:'floor',area:a*b,a,b});label(fmtA(a*b),r10(a*1000)+'×'+r10(b*1000),[P(-1,1),P(1,1),P(1,-1),P(-1,-1)])}
+ flush();
+ /* штрихпунктир: штрих 160, пробел 50, точка 30, пробел 50 мм */
+ const v=[],E=.008,dashdot=(p,q,side)=>{const d=[q[0]-p[0],q[1]-p[1],q[2]-p[2]],len=Math.hypot(...d);if(len<.05)return;const u=d.map(c=>c/len);
+  for(let t=0;t<len;t+=.29)for(const[s,e]of[[0,.16],[.21,.24]]){const a=t+s,b=Math.min(len,t+e);if(a>=len)continue;const at=(k,i)=>[0,1,2].map(j=>p[j]+u[j]*k+side[j]*i*E);
+   const c=[at(a,-1),at(b,-1),at(b,1),at(a,1)];for(const i of[0,1,2,0,2,3])v.push(...c[i],0,0,1,1,8.55)}};
+ const fl=raster(polys);
+ for(const R of floorRects)for(const[hor,c,out,from,to]of[[1,R[1],R[1]-1,R[0],R[2]],[1,R[3],R[3],R[0],R[2]],[0,R[0],R[0]-1,R[1],R[3]],[0,R[2],R[2],R[1],R[3]]]){
+  let s=null;for(let t=from;t<=to;t++){const x=hor?t:out,y=hor?out:t,open=t<to&&x>=0&&y>=0&&x<W&&y<Ht&&fl[y*W+x]&&fl[Math.max(0,Math.min(Ht-1,y+(hor?(out<c?-2:2):0)))*W+Math.max(0,Math.min(W-1,x+(hor?0:(out<c?-2:2))))];
+   if(open&&s===null)s=t;if(!open&&s!==null){const P=k=>hor?[k*M,.006,c*M]:[c*M,.006,k*M];dashdot(P(s),P(t),hor?[0,0,1]:[1,0,0]);s=null}}}
+ for(const r of walls)if(r.over){const ux=(r.b[0]-r.a[0])*M/r.len,uz=(r.b[1]-r.a[1])*M/r.len;for(const[pt,s]of[[r.a,1],[r.b,-1]]){const P=y=>[pt[0]*M+ux*s*.012-uz*.01,y,pt[1]*M+uz*s*.012+ux*.01];dashdot(P(r.y0),P(r.y1),[ux,0,uz])}}
+ if(!arBuf)arBuf=gl.createBuffer();arLines=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,arBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW)}
+
+/* ---------- рулетка ---------- */
+let rul=false,meas=[],cur=null,curMouse=null;
+const O=$('#o'),ox=O.getContext('2d');
+function basis(){const P=viewpoint(),cy=Math.cos(P.a),sy=Math.sin(P.a),cp=Math.cos(P.p),sp=Math.sin(P.p);
+ return{E:[P.x,P.y,P.z],F:[cy*cp,sp,sy*cp],R:[-sy,0,cy],U:[-cy*sp,cp,-sy*sp],f:1/Math.tan(val('F')*Math.PI/360),asp:G.clientWidth/G.clientHeight}}
+/* ближайшее пересечение луча с полом, потолком, стенами и низом перемычек */
+function cast(E,d){const M=mm/1000,H=val('H'),D=Math.min(val('D'),H),sp=isSplit(H,D);let best=null;
+ const inside=(m,x,z)=>{const u=Math.floor(x/M),v=Math.floor(z/M);return u>=0&&v>=0&&u<W&&v<Ht&&m[v*W+u]};
+ const take=(t,seg)=>{if(t>1e-4&&(!best||t<best.t))best={t,p:[E[0]+d[0]*t,E[1]+d[1]*t,E[2]+d[2]*t],seg}};
+ for(const y of[0,H])if(Math.abs(d[1])>1e-6){const t=(y-E[1])/d[1],x=E[0]+d[0]*t,z=E[2]+d[2]*t;if(inside(floor,x,z)||sp&&inside(upper,x,z))take(t)}
+ if(sp&&d[1]>1e-6){const t=(D-E[1])/d[1],x=E[0]+d[0]*t,z=E[2]+d[2]*t;if(inside(floor,x,z)&&!inside(upper,x,z))take(t)}
+ const walls=(ps,y0,y1)=>{for(const p of ps)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],ax=a[0]*M,az=a[1]*M,ex=b[0]*M-ax,ez=b[1]*M-az,den=d[0]*ez-d[2]*ex;if(Math.abs(den)<1e-9)continue;
+  const t=((ax-E[0])*ez-(az-E[2])*ex)/den,s=((ax-E[0])*d[2]-(az-E[2])*d[0])/den;if(s<-1e-4||s>1.0001)continue;const y=E[1]+d[1]*t;if(y<y0-1e-4||y>y1+1e-4)continue;take(t,[ax,az,ax+ex,az+ez])}};
+ walls(polys,0,sp?D:H);if(sp)walls(upPolys,D,H);return best}
+function pickAt(nx,ny){if(!polys.length)return null;const B=basis(),d=[0,1,2].map(i=>B.F[i]+B.R[i]*nx*B.asp/B.f+B.U[i]*ny/B.f),h=cast(B.E,d);if(!h)return null;
+ /* прилипание к углам, полу, потолку и высоте проёма (6 см) */
+ const p=h.p,H=val('H'),D=val('D');for(const y of[0,D,H])if(Math.abs(p[1]-y)<.06)p[1]=y;
+ if(h.seg){const[ax,az,bx,bz]=h.seg;for(const[x,z]of[[ax,az],[bx,bz]])if(Math.hypot(p[0]-x,p[2]-z)<.06){p[0]=x;p[2]=z}}
+ else{let bd=.08,c=null;for(const q of polys)for(const v of q){const x=v[0]*mm/1000,z=v[1]*mm/1000,k=Math.hypot(p[0]-x,p[2]-z);if(k<bd){bd=k;c=[x,z]}}if(c){p[0]=c[0];p[2]=c[1]}}
+ return p}
+const aim=()=>document.pointerLockElement===G||!curMouse?[0,0]:curMouse;
+function level_(a,p){const dx=p[0]-a[0],dy=p[1]-a[1],dz=p[2]-a[2],h=Math.hypot(dx,dz),k=.045;if(Math.abs(dy)<h*k)return[p[0],a[1],p[2]];if(h<Math.abs(dy)*k)return[a[0],p[1],a[2]];return p}
+function updateRuler(){if(!cur)return;const p=pickAt(...aim());if(p)cur.b=level_(cur.a,p);
+ if(vis&&!vis.manual){vis.path=[];vis.wait=.6;vis.a=Math.atan2(cur.b[2]/mm*1000-vis.y,cur.b[0]/mm*1000-vis.x)}}
+const mlen=m=>Math.hypot(m.b[0]-m.a[0],m.b[1]-m.a[1],m.b[2]-m.a[2]);
+function drawRuler(){const d=devicePixelRatio,w=G.clientWidth*d|0,h=G.clientHeight*d|0;if(O.width!==w||O.height!==h){O.width=w;O.height=h}ox.clearRect(0,0,w,h);
+ const list=cur?meas.concat([cur]):meas;if(!list.length||!polys.length)return;const B=basis(),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const proj=p=>{const v=[p[0]-B.E[0],p[1]-B.E[1],p[2]-B.E[2]],z=dot(v,B.F);if(z<.08)return null;return[(dot(v,B.R)/z*B.f/B.asp+1)*w/2,(1-dot(v,B.U)/z*B.f)*h/2]};
+ const seen=p=>{const v=[p[0]-B.E[0],p[1]-B.E[1],p[2]-B.E[2]],c=cast(B.E,v);return!c||c.t>1-.06/Math.max(.1,Math.hypot(...v))};
+ for(const m of list){const N=24,pts=[];for(let i=0;i<=N;i++){const p=[0,1,2].map(k=>m.a[k]+(m.b[k]-m.a[k])*i/N),s=proj(p);pts.push(s&&seen(p)?s:null)}
+  const path=()=>{ox.beginPath();for(let i=0;i<N;i++)if(pts[i]&&pts[i+1]){ox.moveTo(...pts[i]);ox.lineTo(...pts[i+1])}
+   const A=pts[0]||pts.find(Boolean),Z=pts[N]||[...pts].reverse().find(Boolean);if(A&&Z){const dx=Z[0]-A[0],dy=Z[1]-A[1],l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l,tx=dx/l;
+    for(const[q,i]of[[pts[0],0],[pts[N],N]])if(q){ox.moveTo(q[0]-nx*11*d,q[1]-ny*11*d);ox.lineTo(q[0]+nx*11*d,q[1]+ny*11*d);const sx=(tx+nx)*7*d,sy=(dy/l+ny)*7*d;ox.moveTo(q[0]-sx,q[1]-sy);ox.lineTo(q[0]+sx,q[1]+sy)}}ox.stroke()};
+  ox.lineCap='round';ox.strokeStyle='#fff';ox.lineWidth=5*d;path();ox.strokeStyle='#111';ox.lineWidth=2*d;path();
+  const vis_=pts.map((p,i)=>p?i:-1).filter(i=>i>=0);if(!vis_.length)continue;const i=pts[N>>1]?N>>1:vis_[vis_.length>>1],q=pts[i],n=pts[i+1]||q,p0=pts[i-1]||q;let a=Math.atan2(n[1]-p0[1],n[0]-p0[0]);if(a>Math.PI/2)a-=Math.PI;if(a<-Math.PI/2)a+=Math.PI;
+  const t=String(Math.round(mlen(m)*1000));ox.save();ox.translate(...q);ox.rotate(a);ox.font=`bold ${15*d}px monospace`;const tw=ox.measureText(t).width+10*d;ox.fillStyle=m===cur?'#fd0':'#fff';ox.fillRect(-tw/2,-23*d,tw,19*d);ox.strokeStyle='#111';ox.lineWidth=d;ox.strokeRect(-tw/2,-23*d,tw,19*d);ox.fillStyle='#111';ox.textAlign='center';ox.textBaseline='middle';ox.fillText(t,0,-13*d);ox.restore()}}
+const ndc=e=>{const r=G.getBoundingClientRect();return[(e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2]};
+G.addEventListener('mousedown',e=>{if(!rul)return;if(e.button===2){lock();return}if(e.button)return;e.preventDefault();curMouse=ndc(e);const p=pickAt(...aim());if(p)cur={a:p,b:p.slice()}});
+G.oncontextmenu=e=>e.preventDefault();
+addEventListener('mousemove',e=>{if(rul&&document.pointerLockElement!==G){curMouse=ndc(e)}});
+addEventListener('mouseup',e=>{if(!cur||e.button)return;updateRuler();if(mlen(cur)>.02)meas.push(cur);cur=null;autosave()});
+function setRuler(on){rul=on;cur=null;$('#rul').classList.toggle('on',on);G.style.cursor=on?'crosshair':'';
+ if(on)say('Рулетка: зажми левую кнопку на поверхности, проведи и отпусти. Правая кнопка захватывает мышь для обзора. X стирает замеры.')}
+$('#rul').onclick=()=>setRuler(!rul);
+$('#mclr').onclick=()=>{meas=[];cur=null;autosave()};
+$('#area').onclick=e=>{arOn=!arOn;e.target.classList.toggle('on',arOn);areas();autosave();draw()};
+
+/* ---------- шлем (WebXR) ---------- */
+let xrs=null,xrRef=null,xrLayer=null,xrRig=null,xrLast=0,xrTp=null,xrAim=false,xrSnap=false,xrBuf=null,xrBtn={};
+const turn2=(x,z,a)=>[x*Math.cos(a)-z*Math.sin(a),x*Math.sin(a)+z*Math.cos(a)];
+/* поставить комнату вокруг игрока: голова в точке (wx,wz) мира, поворот rot */
+function xrPlace(wx,wz,rot,h){const r=turn2(h.x,h.z,rot);xrRig={x:wx-r[0],z:wz-r[1],a:rot}}
+const xrWorld=(x,z)=>{const r=turn2(x,z,xrRig.a);return[xrRig.x+r[0],xrRig.z+r[1]]};
+const mul=(a,b)=>{const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
+/* мир -> пространство шлема */
+function xrInverse(){const c=Math.cos(xrRig.a),s=Math.sin(xrRig.a),x=xrRig.x,z=xrRig.z;return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, -(c*x+s*z),0,s*x-c*z,1])}
+function xrInput(frame,dt,head,heading){const M=mm/1000;let mf=0,ms=0,run=false;xrTp=null;let ray=null,aim=false;
+ for(const src of xrs.inputSources){const g=src.gamepad,hand=src.handedness;if(!g)continue;const ax=g.axes.length>3?g.axes[2]:g.axes[0]||0,ay=g.axes.length>3?g.axes[3]:g.axes[1]||0,down=i=>!!(g.buttons[i]&&g.buttons[i].pressed);
+  /* кнопки X, Y, A, B: срабатывают один раз на нажатие */
+  for(const[i,id]of hand==='left'?[[4,'#bdim'],[5,'#area']]:[[4,'#vis'],[5,'#nur']]){const k=hand+i,on=down(i);if(on&&!xrBtn[k])$(id).click();xrBtn[k]=on}
+  if(hand==='left'){const l=Math.hypot(ax,ay);if(l>.18){const q=Math.min(1,(l-.18)/.75)/l;mf=-ay*q;ms=ax*q}run=down(1)}
+  else{if(Math.abs(ax)>.7&&Math.abs(ax)>Math.abs(ay)){if(!xrSnap){xrSnap=true;const w=xrWorld(head.x,head.z);xrPlace(w[0],w[1],xrRig.a+Math.sign(ax)*Math.PI/6,head)}}else if(Math.abs(ax)<.4)xrSnap=false;
+   aim=ay<-.7||down(0);const p=frame.getPose(src.targetRaySpace,xrRef);if(p)ray=p.transform.matrix}}
+ /* ходьба стиком, со стенами */
+ if(mf||ms){const a=heading+xrRig.a,sp=(parseFloat($('#V').value)||4.8)/3.6*(run?2:1)*1000/mm*dt,dx=(Math.cos(a)*mf-Math.sin(a)*ms)*sp,dy=(Math.sin(a)*mf+Math.cos(a)*ms)*sp;
+  const w=xrWorld(head.x,head.z);let x=w[0]/M,y=w[1]/M;const x0=x,y0=y,n=Math.ceil(Math.hypot(dx,dy))||1,stuck=!free(x,y);
+  /* если вошёл в стену настоящими ногами, стик не должен запирать */
+  for(let i=0;i<n;i++){if(stuck||free(x+dx/n,y))x+=dx/n;if(stuck||free(x,y+dy/n))y+=dy/n}xrRig.x+=(x-x0)*M;xrRig.z+=(y-y0)*M}
+ /* телепорт: прицелился и отпустил */
+ if(ray){const o=xrWorld(ray[12],ray[14]),d=turn2(-ray[8],-ray[10],xrRig.a),E=[o[0],ray[13],o[1]],D=[d[0],-ray[9],d[1]],h=aim||xrAim?cast(E,D):null;
+  if(h&&Math.abs(h.p[1])<.02&&free(h.p[0]/M,h.p[2]/M))xrTp={p:h.p,from:E}}
+ if(!aim&&xrAim&&xrTp){xrPlace(xrTp.p[0],xrTp.p[2],xrRig.a,head);xrTp=null}xrAim=aim&&!!ray}
+function xrMarker(){const v=[],t=8.95,quad=q=>{for(const i of[0,1,2,0,2,3])v.push(...q[i],0,0,1,1,t)},[x,,z]=xrTp.p,a=.22,b=.16,y=.012;
+ for(const[x0,z0,x1,z1]of[[-a,-a,a,-b],[-a,b,a,a],[-a,-b,-b,b],[b,-b,a,b]])quad([[x+x0,y,z+z0],[x+x1,y,z+z0],[x+x1,y,z+z1],[x+x0,y,z+z1]]);
+ const f=xrTp.from,dx=x-f[0],dz=z-f[2],l=Math.hypot(dx,dz)||1,sx=-dz/l*.004,sz=dx/l*.004;
+ quad([[f[0]-sx,f[1],f[2]-sz],[f[0]+sx,f[1],f[2]+sz],[x+sx,y,z+sz],[x-sx,y,z-sz]]);return new Float32Array(v)}
+function xrFrame(now,frame){if(!xrs)return;xrs.requestAnimationFrame(xrFrame);const dt=Math.min(.05,Math.max(0,(now-xrLast)/1000));xrLast=now;
+ const pose=frame.getViewerPose(xrRef);if(!pose)return;const t=pose.transform,m=t.matrix,head=t.position,heading=Math.atan2(-m[10],-m[8]),M=mm/1000;
+ if(!xrRig)xrPlace(me.x*M,me.y*M,me.a-heading,head);
+ if(nurses.length)stepNurses(dt);if(vis)stepVisitor(dt);
+ xrInput(frame,dt,head,heading);
+ /* на плане и после выхода из VR остаёшься там, где стоял */
+ const w=xrWorld(head.x,head.z);if(free(w[0]/M,w[1]/M,0)){me.x=w[0]/M;me.y=w[1]/M}me.a=heading+xrRig.a;
+ gl.bindFramebuffer(gl.FRAMEBUFFER,xrLayer.framebuffer);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);if(!count)return;gl.enable(gl.DEPTH_TEST);
+ const bodies=[];if(vis)bodies.push(bodyVerts());for(const n of nurses)bodies.push(nurseVerts(n));if(xrTp)bodies.push(xrMarker());
+ const inv=xrInverse();for(const view of pose.views){const p=xrLayer.getViewport(view);gl.viewport(p.x,p.y,p.width,p.height);scene(mul(view.projectionMatrix,mul(view.transform.inverse.matrix,inv)),bodies)}}
+async function startVR(){if(xrs){xrs.end();return}
+ if(!polys.length){say('Сначала залей пол.');return}
+ if(!navigator.xr){say(window.isSecureContext?'Этот браузер не умеет VR. Открой страницу в браузере шлема.':'Для VR страницу нужно открыть по https.');return}
+ let s=null;try{s=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
+  await gl.makeXRCompatible();xrLayer=new XRWebGLLayer(s,gl,{framebufferScaleFactor:1.2});s.updateRenderState({baseLayer:xrLayer,depthNear:.05,depthFar:200});xrRef=await s.requestReferenceSpace('local-floor')}
+ catch(e){if(s)s.end().catch(()=>{});say('Шлем не найден или VR не запустился: '+(e.message||e.name));return}
+ if(vis&&vis.manual)setDrive(false);if(document.pointerLockElement)document.exitPointerLock();for(const k in keys)keys[k]=0;cur=null;
+ xrs=s;xrRig=null;xrTp=null;xrAim=xrSnap=false;xrBtn={};xrLast=performance.now();$('#vr').classList.add('on');
+ s.addEventListener('end',()=>{xrs=null;$('#vr').classList.remove('on');gl.bindFramebuffer(gl.FRAMEBUFFER,null);last=performance.now();say('Вышли из VR.');draw();autosave()});
+ say('VR: левый стик ходьба (боковая кнопка бегом), правый стик в стороны поворот, вперёд или курок телепорт. X длины стен, Y площади, A посетитель, B медсёстры.');s.requestAnimationFrame(xrFrame)}
+$('#vr').onclick=startVR;
+
+/* ---------- ходьба ---------- */
+function free(x,y,R=180){if(!solid||!polys.length)return false;const r=R/mm;for(let i=0;i<17;i++){const a=i*Math.PI/8,k=i<16?r:0,u=Math.floor(x+Math.cos(a)*k),v=Math.floor(y+Math.sin(a)*k);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u])return false}return true}
+const keys={};
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();save();return}if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;if(e.code==='KeyB'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#bdim').click();return}
+ if(e.code==='KeyN'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#nur').click();return}
+ if(!e.ctrlKey&&!e.metaKey&&['KeyR','KeyM','KeyX'].includes(e.code)){if(!e.repeat)$({KeyR:'#rul',KeyM:'#area',KeyX:'#mclr'}[e.code]).click();return}
+ if(e.code==='KeyP'){$('#vis').click();return}if(e.code==='KeyV'){$('#cam').click();return}if(e.code==='KeyC'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#drive').click();return}
+ if(e.code==='Tab'){e.preventDefault();full(!document.body.classList.contains('full'));return}
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){$('#undo').click();return}const t={Digit1:'fill',Digit2:'scale',Digit3:'wall',Digit4:'erase',Digit5:'door',Digit6:'start'}[e.code];if(t)setTool(t);keys[e.code]=1;if(e.code.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.code]=0;autosave()});addEventListener('blur',()=>{for(const k in keys)keys[k]=0});
+function lock(){try{const p=G.requestPointerLock();if(p&&p.catch)p.catch(()=>{})}catch(e){}}
+function full(on){document.body.classList.toggle('full',on);if(on)lock();else if(document.pointerLockElement)document.exitPointerLock();setTimeout(()=>{if(!on){fit();draw()}},0)}
+$('#go').onclick=()=>full(true);G.onclick=()=>{if(!rul)lock()};
+addEventListener('mousemove',e=>{if(document.pointerLockElement===G){if(vis&&vis.manual){vis.look+=e.movementX*.0022;vis.tilt=Math.max(-.7,Math.min(.7,vis.tilt-e.movementY*.0022));return}me.a+=e.movementX*.0022;me.p=Math.max(-1.4,Math.min(1.4,me.p-e.movementY*.0022))}});
+let last=performance.now();
+function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(xrs){requestAnimationFrame(tick);return}
+ const own=vis&&vis.manual?0:1,f=own*((keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)),s=own*((keys.KeyD?1:0)-(keys.KeyA?1:0)),turn=own*((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0));
+ me.a+=turn*2.2*dt;
+ if((f||s)&&polys.length){const sp=(keys.ShiftLeft||keys.ShiftRight?3:1.4)*1000/mm*dt/Math.hypot(f,s),dx=(Math.cos(me.a)*f-Math.sin(me.a)*s)*sp,dy=(Math.sin(me.a)*f+Math.cos(me.a)*s)*sp;
+  const n=Math.ceil(Math.hypot(dx,dy))||1;for(let i=0;i<n;i++){if(free(me.x+dx/n,me.y))me.x+=dx/n;if(free(me.x,me.y+dy/n))me.y+=dy/n}}
+ if(nurses.length)stepNurses(dt);
+ if(vis){stepVisitor(dt);if(vis&&!vis.manual){if(vis.look===undefined)vis.look=vis.a;const da=Math.atan2(Math.sin(vis.a-vis.look),Math.cos(vis.a-vis.look));vis.look+=da*Math.min(1,dt*2.5)}}
+ if(f||s||turn||vis||nurses.length||document.pointerLockElement)draw();
+ updateRuler();render();drawRuler();
+ if(polys.length){let n=0;const who=vis&&vis.manual?{x:vis.x,y:vis.y,a:vis.look}:me,c=Math.cos(who.a),q=Math.sin(who.a);while(n<9000){const u=Math.floor(who.x+c*n),v=Math.floor(who.y+q*n);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u])break;n++}
+  $('#hud').textContent=`до стены ${(n*mm/1000).toFixed(2)} м · WASD, Shift бег, клик по 3D — мышь`}
+ requestAnimationFrame(tick)}
+addEventListener('resize',()=>{fit();draw()});
+setTool('fill');const DEMO='data:image/png;base64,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';const linked=new URLSearchParams(location.search).get('p'),own=()=>restore().then(p=>p&&p.image?load(p.image,p):load(DEMO,null,true));
+if(linked&&/^[\w-]+\.json$/.test(linked))fetch(linked,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(p=>{if(!p.image)throw 0;load(p.image,p)}).catch(()=>{own();setTimeout(()=>say('Не нашёл проект '+linked+' рядом со страницей.'),1500)});else own();requestAnimationFrame(tick);
+</script></body></html>
