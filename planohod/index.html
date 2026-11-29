@@ -4,18 +4,19 @@
 #cbar{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 6px;align-items:center}#cols button{margin-right:4px}select{background:#000;color:#fff;border:1px solid #555;font:inherit;padding:3px}#bar{display:flex;flex-wrap:wrap;gap:4px;padding:6px;align-items:center}
 button,label.b{background:#222;color:#ddd;border:1px solid #555;padding:4px 8px;font:inherit;cursor:pointer}
 button.on{background:#fd0;color:#000}input[type=number]{width:62px;background:#000;color:#fff;border:1px solid #555;font:inherit;padding:3px}
-#main{flex:1;display:flex;min-height:0}#l,#r{flex:1;position:relative;min-width:0}#r{border-left:2px solid #555}
+#lbar{display:flex;flex-wrap:wrap;gap:4px;padding:0 6px 6px;align-items:center}#lbar[hidden]{display:none}#url{flex:1;min-width:200px;max-width:480px;background:#000;color:#fff;border:1px solid #555;font:inherit;padding:4px 6px}.full #lbar{display:none}#main{flex:1;display:flex;min-height:0}#l,#r{flex:1;position:relative;min-width:0}#r{border-left:2px solid #555}
 canvas{position:absolute;width:100%;height:100%;display:block}#p{background:#fff;cursor:crosshair}#o{pointer-events:none}
 .full #l{display:none}#hud{position:absolute;left:8px;bottom:8px;background:#000a;padding:4px 8px;pointer-events:none}
 #x{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;color:#000}
 #st{padding:4px 8px;border-top:1px solid #333}
 </style></head><body>
 <div id="bar">
-<label class="b">Открыть<input id="file" type="file" accept="image/*,.json" hidden></label><button id="save">Сохранить (Ctrl+S)</button><button id="demo">Демо</button>
+<label class="b">Открыть<input id="file" type="file" accept="image/*,.json" hidden></label><button id="link" title="открыть проект по ссылке">По ссылке</button><button id="save">Сохранить (Ctrl+S)</button><button id="demo">Демо</button>
 <button data-t="fill">1 Заливка</button><button data-t="scale">2 Масштаб</button><button data-t="wall">3 Стена</button><button data-t="erase">4 Ластик</button><button data-t="door">5 Проём</button><button data-t="start">6 Встать тут</button>
 <button id="undo">Отмена</button><button id="auto" class="on">Автопроёмы</button><button id="dims" class="on">Размеры</button><button id="bdim" title="длины стен на уровне плинтуса в 3D">Плинтус (B)</button><button id="area">Площади (M)</button><button id="rul">Рулетка (R)</button><button id="mclr">Стереть замеры (X)</button>
 стена, м<input id="H" type="number" value="3.5" step="0.1">проём<input id="D" type="number" value="2.1" step="0.05">глаза<input id="E" type="number" value="1.65" step="0.05">обзор°<input id="F" type="number" value="65" step="5">
 пол<select id="fm"><option value="0">сетка</option><option value="1" selected>план</option><option value="2">чистый план</option></select><button id="go">Ходить (Tab)</button><button id="vr" title="пройти по плану в шлеме, например Meta Quest">Шлем (VR)</button><button id="vis">Посетитель (P)</button><button id="drive">Управлять (C)</button><button id="cam">Камера: моя</button><button id="nur">Медсёстры (N)</button>км/ч<input id="V" type="number" value="4.8" step="0.2" min="1" max="8"></div>
+<form id="lbar" hidden novalidate><input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="имя проекта (klinika) или https://…/plan.json"><button>Загрузить</button><span id="recent"></span></form>
 <div id="cbar">стены по цветам: <span id="cols"></span> убрать линии тоньше, px<input id="thin" type="number" value="0" min="0" max="30"> убрать мусор меньше, px<input id="small" type="number" value="0" min="0" max="500"><button id="clean">Показать чистый</button></div>
 <div id="main"><div id="l"><canvas id="p"></canvas></div><div id="r"><canvas id="g"></canvas><canvas id="o"></canvas><div id="x">+</div><div id="hud"></div></div></div>
 <div id="st"></div>
@@ -271,6 +272,29 @@ $('#fm').onchange=e=>{e.target.blur();autosave()};
 $('#demo').onclick=()=>{if(confirm('Загрузить демо-план? Несохранённые правки пропадут.')){fileHandle=null;load(DEMO,null,true)}};
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();openFile(e.dataTransfer.files[0])});
 document.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>b.blur()));
+
+/* проект по ссылке: имя из папки сайта или полный адрес */
+const LK='planohod_links';
+const links=()=>{try{const a=JSON.parse(localStorage.getItem(LK));return Array.isArray(a)?a.filter(s=>typeof s==='string'):[]}catch(e){return[]}};
+const linkName=u=>{const n=u.split(/[?#]/)[0].split('/').pop().replace(/\.json$/i,'');try{return decodeURIComponent(n)}catch(e){return n}};
+function linkList(){const box=$('#recent');box.innerHTML='';for(const u of links()){const b=document.createElement('button');b.textContent=linkName(u);b.title=u;b.onclick=()=>{$('#url').value=u;openLink(u)};box.appendChild(b)}}
+function linkURL(t){t=t.trim();if(!t)return null;
+ if(!/^https?:\/\//i.test(t)){if(/^[^\/\s]+\.[a-zа-я]{2,}\//i.test(t))t='https://'+t;else if(!/\.json($|\?)/i.test(t))t+='.json'}
+ let u;try{u=new URL(t,location.href)}catch(e){return null}
+ /* страница файла на GitHub -> сам файл */
+ const g=u.hostname==='github.com'&&u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:blob|raw)\/(.+)$/);if(g)u=new URL(`https://raw.githubusercontent.com/${g[1]}/${g[2]}/${g[3]}`);
+ if(location.protocol==='https:'&&u.protocol==='http:')u.protocol='https:';return u.href}
+let linkTry=0;
+async function openLink(t){const u=linkURL(t);if(!u){say('Впиши имя проекта или ссылку на .json');return false}
+ if(u.startsWith('file:')){say('Программа открыта с диска: нужна полная ссылка https://…');return false}
+ const k=++linkTry;say('Загружаю '+linkName(u)+'…');let r,p;
+ try{r=await fetch(u,{cache:'no-cache'})}catch(e){if(k===linkTry)say('Ссылка не открылась: нет сети или чужой сайт запрещает доступ. Надёжнее положить файл рядом с программой.');return false}
+ if(!r.ok){if(k===linkTry)say(`Не нашёл файл (${r.status}): ${u}`);return false}
+ try{p=await r.json();if(!/^data:image\//.test(p.image))throw 0}catch(e){if(k===linkTry)say('По ссылке не файл проекта. Нужна прямая ссылка на .json, сохранённый этой программой.');return false}
+ if(k!==linkTry)return false;fileHandle=null;load(p.image,p);
+ try{localStorage.setItem(LK,JSON.stringify([u,...links().filter(x=>x!==u)].slice(0,6)))}catch(e){}linkList();$('#url').blur();return true}
+$('#link').onclick=e=>{const on=$('#lbar').hidden;$('#lbar').hidden=!on;e.target.classList.toggle('on',on);if(on){linkList();$('#url').focus()}fit();draw()};
+$('#lbar').onsubmit=e=>{e.preventDefault();openLink($('#url').value)};
 
 /* ---------- 3D ---------- */
 const gl=G.getContext('webgl',{antialias:true});let prog,buf,count=0;
