@@ -20,14 +20,16 @@ body.view #url{font-size:16px}body.view #lbar button{padding:9px 11px}body.view 
 .k{font-style:normal;pointer-events:none}body.view .k{display:none}body.view button,body.view label.b{touch-action:manipulation}
 #main{position:relative}#empty{position:absolute;inset:0;z-index:2;background:#111;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:20px}#empty[hidden]{display:none}#empty div{display:flex;gap:8px}#empty .b,#empty button{padding:10px 14px;font-size:14px}
 body:not(.view) #menu,body:not(.view) #mapb{display:none}
+#furnbar{display:flex;flex-wrap:wrap;gap:4px;padding:0 6px 6px;align-items:center}#furnbar[hidden],body.view #furnbar{display:none}#fturn{margin-left:12px}
 </style></head><body>
 <div id="bar">
 <button id="menu" class="v">Меню</button><button id="mapb" class="v">План</button><label class="b m">Открыть<input id="file" type="file" accept="image/*,.json" hidden></label><button class="m" id="link" title="открыть проект по ссылке">По ссылке</button><button id="save">Сохранить<i class="k"> (Ctrl+S)</i></button>
 <button data-t="fill">1 Заливка</button><button data-t="scale">2 Масштаб</button><button data-t="wall" title="закрыть дырку, чтобы заливка не утекала, или дорисовать стену">3 Стена / граница</button><button data-t="erase">4 Ластик</button><button data-t="door">5 Проём</button><button data-t="start">6 Встать тут</button>
-<button id="undo">Отмена</button><button id="auto" class="on">Автопроёмы</button><button id="dims" class="on">Размеры</button><button class="m" id="bdim" title="длины стен на уровне плинтуса в 3D">Плинтус<i class="k"> (B)</i></button><button class="m" id="area">Площади<i class="k"> (M)</i></button><button class="v" id="rul">Рулетка<i class="k"> (R)</i></button><button class="m" id="mclr">Стереть замеры<i class="k"> (X)</i></button>
+<button id="fbtn" title="расставить мебель и сантехнику">Мебель<i class="k"> (F)</i></button><button id="undo">Отмена</button><button id="auto" class="on">Автопроёмы</button><button id="dims" class="on">Размеры</button><button class="m" id="bdim" title="длины стен на уровне плинтуса в 3D">Плинтус<i class="k"> (B)</i></button><button class="m" id="area">Площади<i class="k"> (M)</i></button><button class="v" id="rul">Рулетка<i class="k"> (R)</i></button><button class="m" id="mclr">Стереть замеры<i class="k"> (X)</i></button>
 стена, м<input id="H" type="number" value="3.5" step="0.1">проём<input id="D" type="number" value="2.1" step="0.05">глаза<input id="E" type="number" value="1.65" step="0.05">обзор°<input id="F" type="number" value="65" step="5">
 пол<select id="fm"><option value="0">сетка</option><option value="1" selected>план</option><option value="2">чистый план</option></select><button id="go">Ходить<i class="k"> (Tab)</i></button><button id="vr" title="пройти по плану в шлеме, например Meta Quest">Шлем (VR)</button><button class="m" id="vis">Посетитель<i class="k"> (P)</i></button><button id="drive">Управлять<i class="k"> (C)</i></button><button class="m" id="cam">Камера: моя</button><button class="m" id="nur">Медсёстры<i class="k"> (N)</i></button>км/ч<input id="V" type="number" value="4.8" step="0.2" min="1" max="8"><button id="mode" class="m" title="простой режим для телефона">Просмотр</button></div>
 <form id="lbar" hidden novalidate><input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="имя проекта (klinika) или https://…/plan.json"><button>Загрузить</button><span id="recent"></span></form>
+<div id="furnbar" hidden><button id="fturn">Повернуть (Q E)</button><button id="fdel">Удалить (Del)</button></div>
 <div id="cbar">стены по цветам: <span id="cols"></span> убрать линии тоньше, px<input id="thin" type="number" value="0" min="0" max="30"> убрать мусор меньше, px<input id="small" type="number" value="0" min="0" max="500"><button id="clean">Показать чистый</button></div>
 <div id="main"><div id="empty" hidden><b>Загрузи план</b><span>картинку (PNG, JPG) или готовый проект; можно перетащить файл сюда</span><div><label class="b" for="file">Открыть файл</label><button id="elink">По ссылке</button></div></div><div id="l"><canvas id="p"></canvas></div><div id="r"><canvas id="g"></canvas><canvas id="o"></canvas><div id="x">+</div><div id="joy"><div id="knob"></div></div><div id="hud"></div></div></div>
 <div id="st"></div>
@@ -46,6 +48,7 @@ function load(src,pr){const im=new Image();im.onload=()=>{$('#empty').hidden=tru
  roles=pr&&pr.roles?pr.roles.slice():DEF();$('#thin').value=pr?pr.thin||0:0;$('#small').value=pr?pr.small||0:0;
  mm=pr&&pr.mm||7.58;autoOn=pr?pr.auto!==false:true;bdOn=!!(pr&&pr.bd);arOn=!!(pr&&pr.ar);$('#area').classList.toggle('on',arOn);meas=pr&&pr.meas&&pr.measMm===mm?JSON.parse(JSON.stringify(pr.meas)):[];cur=null;$('#bdim').classList.toggle('on',bdOn);$('#auto').classList.toggle('on',autoOn);
  if(pr&&pr.body){BODY=pr.body;parts=null}
+ furn=pr&&Array.isArray(pr.furn)?pr.furn.filter(o=>o&&FUR.hasOwnProperty(o.k)&&[o.x,o.y,o.a].every(Number.isFinite)).map(o=>({k:o.k,x:o.x,y:o.y,a:o.a,o:o.o&3,wall:!!o.wall})):[];fhist=[];sel=-1;ghost=null;fdrag=null;block=null;furnCount=0;
  for(const i of['H','D','E','F','fm','V'])if(pr&&pr[i]!=null)$('#'+i).value=pr[i];
  if(pr&&pr.ops)ops=JSON.parse(JSON.stringify(pr.ops));
  swatches();floorTexture(im,0);rebuildInk();build();
@@ -110,7 +113,7 @@ function build(){
   solid=dil(erode(solid,2),2);for(let i=0;i<W*Ht;i++){floor[i]=1-solid[i];n+=floor[i]}
   polys=contours();findDoors();glue();
   if(!free(me.x,me.y)){const i=ops.find(o=>o.t==='seed'&&free(...o.a));if(i){me.x=i.a[0];me.y=i.a[1]}}}
- mesh();info(n);if(warn)say(warn);if(ready)autosave()}
+ furnBlock();mesh();info(n);if(warn)say(warn);if(ready)autosave()}
 
 /* дверь нарисована поверх стены: ищем, какой стороной значок лежит на стене, и прорезаем проём */
 let cutDoors=[],keep=[];
@@ -230,14 +233,18 @@ function draw(){if(!img)return;const{k,x,y}=view,d=devicePixelRatio;ctx.setTrans
  ctx.fillStyle='#fa0a';for(const r of lintels)ctx.fillRect(r[0],r[1],r[2]-r[0],r[3]-r[1]);
  for(const o of ops){if(o.t==='wall'){ctx.lineWidth=100/mm;ctx.beginPath();ctx.moveTo(...o.a);ctx.lineTo(...o.b);ctx.stroke()}}
  ctx.setTransform(1,0,0,1,0,0);const S=q=>[q[0]*k+x,q[1]*k+y];
+ if(polys.length){const item=(o,fill,line,w)=>{const c=corners(o).map(S);ctx.beginPath();c.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=line;ctx.lineWidth=w*d;ctx.stroke();
+   ctx.beginPath();ctx.moveTo(...c[0]);ctx.lineTo(...c[1]);ctx.lineWidth=(w+2.5)*d;ctx.stroke();
+   const m=S([o.x,o.y]),n=FUR[o.k].n;ctx.font=`${10*d}px monospace`;if(Math.max(...c.map(p=>p[0]))-Math.min(...c.map(p=>p[0]))>ctx.measureText(n).width+2*d){ctx.fillStyle='#222';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(n,...m)}};
+  furn.forEach((o,i)=>item(o,'#e8d3b0d0',furnOn&&i===sel?'#e60':'#543',furnOn&&i===sel?2.5:1));if(furnOn&&ghost)item(ghost,'#fff6',!ghost.ok?'#e00':ghost.door?'#e80':'#099',2)}
  const label=(t,cx,cy,rot,bg)=>{ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);ctx.font=`bold ${11*d}px monospace`;const w=ctx.measureText(t).width+4*d;ctx.fillStyle=bg||'#fffd';ctx.fillRect(-w/2,-7*d,w,14*d);ctx.fillStyle='#000';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,0,0);ctx.restore()};
  let hov=null,best=8*d;
  for(const p of polys)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],A=S(a),B=S(b),len=Math.hypot(b[0]-a[0],b[1]-a[1])*mm,sl=Math.hypot(B[0]-A[0],B[1]-A[1])||1;
   const nx=-(B[1]-A[1])/sl,ny=(B[0]-A[0])/sl;let rot=Math.atan2(B[1]-A[1],B[0]-A[0]);if(rot>Math.PI/2-0.01)rot-=Math.PI;if(rot<-Math.PI/2-0.01)rot+=Math.PI;
   const L={t:String(Math.round(len/10)*10),x:(A[0]+B[0])/2+nx*9*d,y:(A[1]+B[1])/2+ny*9*d,rot,A,B};
-  if(dimOn&&!viewer&&len>=300&&sl>30*d)label(L.t,L.x,L.y,rot);
+  if(dimOn&&!viewer&&!furnOn&&len>=300&&sl>30*d)label(L.t,L.x,L.y,rot);
   const t=Math.max(0,Math.min(1,((mouse[0]-A[0])*(B[0]-A[0])+(mouse[1]-A[1])*(B[1]-A[1]))/sl/sl)),dd=Math.hypot(mouse[0]-A[0]-(B[0]-A[0])*t,mouse[1]-A[1]-(B[1]-A[1])*t);if(dd<best){best=dd;hov=L}}
- if(hov){ctx.strokeStyle='#f00';ctx.lineWidth=4*d;ctx.beginPath();ctx.moveTo(...hov.A);ctx.lineTo(...hov.B);ctx.stroke();label(hov.t+' мм',hov.x,hov.y,hov.rot,'#fd0')}
+ if(hov&&!furnOn){ctx.strokeStyle='#f00';ctx.lineWidth=4*d;ctx.beginPath();ctx.moveTo(...hov.A);ctx.lineTo(...hov.B);ctx.stroke();label(hov.t+' мм',hov.x,hov.y,hov.rot,'#fd0')}
  if(leakPath){ctx.strokeStyle='#e00';ctx.lineWidth=3*d;ctx.lineJoin='round';ctx.setLineDash([8*d,6*d]);ctx.beginPath();leakPath.forEach((q,i)=>i?ctx.lineTo(...S(q)):ctx.moveTo(...S(q)));ctx.stroke();ctx.setLineDash([]);
   const s0=S(leakPath[leakPath.length-1]);ctx.fillStyle='#e00';ctx.beginPath();ctx.arc(...s0,5*d,0,7);ctx.fill()}
  if(tool==='wall'&&W){const m=magnet(toImg(mouse));for(const q of[pend,m.hit?m.q:null])if(q){ctx.strokeStyle='#c0f';ctx.lineWidth=2*d;ctx.beginPath();ctx.arc(...S(q),6*d,0,7);ctx.stroke()}}
@@ -254,13 +261,14 @@ const snap=(a,b,free)=>free?b:Math.abs(b[0]-a[0])>Math.abs(b[1]-a[1])?[b[0],a[1]
 P.oncontextmenu=e=>e.preventDefault();
 P.onwheel=e=>{e.preventDefault();const m=evp(e),f=e.deltaY<0?1.2:1/1.2;view={k:view.k*f,x:m[0]-(m[0]-view.x)*f,y:m[1]-(m[1]-view.y)*f};draw()};
 P.onmousedown=e=>{if(!W)return;const m=evp(e),q=toImg(m).map(Math.round);if(e.button){drag={pan:m};return}
+ if(furnOn){e.preventDefault();furnDown(toImg(m),e.shiftKey,true);draw();return}
  if(tool==='fill'){failSeed=null;tryFill(q);if(failSeed&&leakPath){const t=$('#st').textContent,k=failSeed;setTool('wall');failSeed=k;say(t)}}
  else if(tool==='wall'){const a=magnet(toImg(m)).q;if(pend){const b=wallEnd(pend,toImg(m),e.shiftKey),p0=pend;pend=null;addWall(p0,b)}else drag={t:'wall',a,b:a}}
  else if(tool==='start'){if(free(q[0],q[1])){me.x=q[0];me.y=q[1]}}
  else if(tool==='scale'){if(!cal){cal=q}else{const b=snap(cal,q,e.shiftKey),px=Math.hypot(b[0]-cal[0],b[1]-cal[1]);cal=null;const v=parseFloat((prompt('Длина этого отрезка, мм','')||'').replace(',','.'));if(v>0&&px>2){mm=v/px;meas=[];build()}}}
  else if(tool==='door'&&lintels.some(r=>inR(r,q))){const hit=ops.findIndex(o=>o.t==='door'&&inR(norm(o.a,o.b),q));if(hit>=0)ops.splice(hit,1);else{lintels.forEach((r,i)=>{if(inR(r,q)){const R=doors[i];ops.push({t:'nodoor',a:[(R[0]+R[2])/2,(R[1]+R[3])/2]})}})}build()}
  else drag={t:tool,a:q,b:q};draw()};
-P.onmousemove=e=>{mouse=evp(e);if(drag){if(drag.pan){view.x+=mouse[0]-drag.pan[0];view.y+=mouse[1]-drag.pan[1];drag.pan=mouse}else{drag.b=drag.t==='wall'?wallEnd(drag.a,toImg(mouse),e.shiftKey):toImg(mouse).map(Math.round)}}draw()};
+P.onmousemove=e=>{mouse=evp(e);if(furnOn&&!drag)furnMove(toImg(mouse),e.shiftKey);if(drag){if(drag.pan){view.x+=mouse[0]-drag.pan[0];view.y+=mouse[1]-drag.pan[1];drag.pan=mouse}else{drag.b=drag.t==='wall'?wallEnd(drag.a,toImg(mouse),e.shiftKey):toImg(mouse).map(Math.round)}}draw()};
 addEventListener('mouseup',()=>{if(drag&&drag.t==='wall'){const{a,b}=drag;drag=null;
   /* протянул мышью или кликнул первую точку и ждём вторую */
   if(Math.hypot(b[0]-a[0],b[1]-a[1])*view.k>6*devicePixelRatio)addWall(a,b);else pend=a;draw();return}
@@ -278,9 +286,9 @@ function wallEnd(a,p,any){const m=magnet(p),b=m.q.slice();if(any)return b;const 
  if(dy<=dx*k&&dx>=dy)b[1]=a[1];else if(dx<=dy*k&&dy>dx)b[0]=a[0];return b}
 function addWall(a,b){if(Math.hypot(b[0]-a[0],b[1]-a[1])<=2)return;ops.push({t:'wall',a,b});
  if(failSeed){const q=failSeed;tryFill(q);if(!failSeed){setTool('fill');say('Дырка закрыта, помещение залито.')}}else build();draw()}
-const setTool=t=>{tool=t;cal=null;pend=null;failSeed=null;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));draw()};
+const setTool=t=>{if(furnOn)setFurn(false);tool=t;cal=null;pend=null;failSeed=null;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));draw()};
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{setTool(b.dataset.t);say({fill:'Кликни по полу.',scale:'Два клика по известному размеру, потом введи миллиметры.',wall:'Протяни линию через дырку или кликни две точки. Концы прилипают к стенам, Shift отключает выравнивание.',erase:'Тяни рамку: линии внутри сотрутся.',door:'Тяни рамку на месте проёма: стена внутри прорежется, сверху будет перемычка. Клик по оранжевому — убрать.',start:'Кликни, где встать.'}[tool])});
-$('#undo').onclick=()=>{pend=null;failSeed=null;ops.pop();build();draw()};
+$('#undo').onclick=()=>{if(furnOn){furnUndo();return}pend=null;failSeed=null;ops.pop();build();draw()};
 $('#auto').onclick=e=>{autoOn=!autoOn;e.target.classList.toggle('on',autoOn);build();draw()};
 $('#bdim').onclick=e=>{bdOn=!bdOn;e.target.classList.toggle('on',bdOn);mesh();autosave()};
 $('#dims').onclick=e=>{dimOn=!dimOn;e.target.classList.toggle('on',dimOn);draw()};
@@ -289,7 +297,7 @@ function openFile(f){if(!f)return;const rd=new FileReader();
  if(/\.json$/i.test(f.name)){rd.onload=()=>{try{const p=JSON.parse(rd.result);if(p.girth&&p.height){const old=BODY;BODY={...BODY0,...p};try{makeBody()}catch(x){BODY=old;parts=null;throw x}autosave();say('Размеры посетителя загружены.');return}if(!p.image)throw 0;fileHandle=null;load(p.image,p)}catch(e){say('Это не файл проекта.')}};rd.readAsText(f)}
  else if(f.type.startsWith('image')){rd.onload=()=>{fileHandle=null;load(rd.result)};rd.readAsDataURL(f)}else say('PDF и DWG пока сохрани в PNG.')}
 $('#file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
-const project=()=>({v:2,image:imgURL,ops,mm,roles,thin:$('#thin').value,small:$('#small').value,auto:autoOn,H:$('#H').value,D:$('#D').value,E:$('#E').value,F:$('#F').value,bd:bdOn,nur:nurses.length>0,ar:arOn,meas,measMm:mm,fm:$('#fm').value,V:$('#V').value,body:BODY,me});
+const project=()=>({v:2,image:imgURL,ops,mm,roles,thin:$('#thin').value,small:$('#small').value,auto:autoOn,H:$('#H').value,D:$('#D').value,E:$('#E').value,F:$('#F').value,bd:bdOn,nur:nurses.length>0,ar:arOn,meas,measMm:mm,fm:$('#fm').value,V:$('#V').value,body:BODY,me,furn});
 async function save(){if(!imgURL){say('Пока нечего сохранять: открой план.');return}const text=JSON.stringify(project());
  if(window.showSaveFilePicker)try{if(!fileHandle)fileHandle=await showSaveFilePicker({suggestedName:'plan.json',types:[{description:'Проект',accept:{'application/json':['.json']}}]});
   const w=await fileHandle.createWritable();await w.write(text);await w.close();say('Сохранено: '+fileHandle.name);return}catch(e){if(e.name==='AbortError')return;fileHandle=null}
@@ -341,7 +349,7 @@ precision mediump float;
 #endif
 varying vec2 U,S;varying float T;uniform sampler2D tx;uniform float fm;void main(){vec3 c;float e;
 if(T>19.5){c=texture2D(tx,U).rgb;e=1.;}
-else if(T>1.5){float k=floor(T);c=k<2.5?vec3(.80,.60,.47):k<3.5?vec3(.16,.34,.55):k<4.5?vec3(.17,.17,.19):k<5.5?vec3(.13,.09,.07):k<6.5?vec3(.82,.30,.12):k<7.5?vec3(.97,.97,.95):k<8.5?vec3(.10,.62,.62):k<9.5?vec3(.78,.08,.14):vec3(.86,.66,.28);c*=fract(T)+.08;e=1.;}
+else if(T>1.5){float k=floor(T);c=k<2.5?vec3(.80,.60,.47):k<3.5?vec3(.16,.34,.55):k<4.5?vec3(.17,.17,.19):k<5.5?vec3(.13,.09,.07):k<6.5?vec3(.82,.30,.12):k<7.5?vec3(.97,.97,.95):k<8.5?vec3(.10,.62,.62):k<9.5?vec3(.78,.08,.14):k<10.5?vec3(.86,.66,.28):k<11.5?vec3(.66,.47,.28):vec3(.62,.64,.66);c*=fract(T)+.08;e=1.;}
 else if(T<0.){vec2 f=abs(fract(U+.5)-.5);e=min(f.x,f.y);c=T<-1.5?vec3(.82):vec3(.42,.40,.36);if(T>-1.5&&fm>.5){c=texture2D(tx,U/S).rgb*.88;}else if(e<.008)c*=.65;}
 else{c=vec3(.86,.83,.76)*T;}gl_FragColor=vec4(c,1.);}`));
 gl.linkProgram(prog);gl.useProgram(prog);buf=gl.createBuffer()}
@@ -376,7 +384,7 @@ function mesh(){if(!gl)return;const v=[],M=mm/1000,H=val('H'),D=Math.min(val('D'
    for(let y=0;y<Ht;y++)for(let x=0;x<W;x++){if(!df[y*W+x])continue;let x1=x;while(x1<W&&df[y*W+x1])x1++;let y1=y+1;
     grow:while(y1<Ht){for(let u=x;u<x1;u++)if(!df[y1*W+u])break grow;y1++}for(let q=y;q<y1;q++)df.fill(0,q*W+x,q*W+x1);
     quad([[x*M,D,y*M],[x1*M,D,y*M],[x1*M,D,y1*M],[x*M,D,y1*M]],.5)}}}
- count=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);baseboard();areas()}
+ count=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);baseboard();areas();furnMesh()}
 /* длины стен там, где был бы плинтус */
 let bdOn=false,bdBuf=null,bdTex=null,bdCount=0;
 function baseboard(){bdCount=0;if(!gl||!bdOn||!polys.length)return;const M=mm/1000,list=[],ids=new Map(),N=2048,cw=204,ch=48,cols=Math.floor(N/cw),max=cols*Math.floor(N/ch);
@@ -398,18 +406,19 @@ function render(){if(!gl)return;const d=dpr(),w=G.clientWidth*d|0,h=G.clientHeig
  const F=[cy*cp,sp,sy*cp],R=[-sy,0,cy],U=[-cy*sp,cp,-sy*sp],E=[ex,ey,ez],dot=a=>a[0]*E[0]+a[1]*E[1]+a[2]*E[2];
  /* вертикальный угол = обзор */
  const A=(fa+n)/(fa-n),B=-2*fa*n/(fa-n),mx=[];for(let c=0;c<3;c++)mx.push(R[c]*f/asp,U[c]*f,F[c]*A,F[c]);mx.push(-dot(R)*f/asp,-dot(U)*f,-dot(F)*A+B,-dot(F));
- const body=[];if(vis&&cam!==2){if(rul){const f=-parts.p.farm.reduce((m,t)=>Math.min(m,t[0][1]),0);parts.p.tape=parts.p.tape&&parts.p.tape.length?parts.p.tape:tube([[-f+.02,.045,.03,.035],[-f+.095,.045,.03,.035]],6,8);gest={'-1':null,'1':cur?[1.45,.15]:[.25,1.2],tape:true}}body.push(bodyVerts());gest=null}for(const n of nurses)body.push(nurseVerts(n));scene(mx,body)}
+ const body=[];if(vis&&cam!==2){if(rul){const f=-parts.p.farm.reduce((m,t)=>Math.min(m,t[0][1]),0);parts.p.tape=parts.p.tape&&parts.p.tape.length?parts.p.tape:tube([[-f+.02,.045,.03,.035],[-f+.095,.045,.03,.035]],6,8);gest={'-1':null,'1':cur?[1.45,.15]:[.25,1.2],tape:true}}body.push(bodyVerts());gest=null}for(const n of nurses)body.push(nurseVerts(n));if(furnOn){const f=furnOutline();if(f)body.push(f)}scene(mx,body)}
 /* сама сцена: общая для экрана и для каждого глаза в шлеме */
 function scene(mx,bodies){
  const fm=+$('#fm').value;gl.uniform1f(gl.getUniformLocation(prog,'fm'),fm);if(fm)gl.bindTexture(gl.TEXTURE_2D,tex[fm-1]);gl.uniformMatrix4fv(gl.getUniformLocation(prog,'M'),false,new Float32Array(mx));gl.bindBuffer(gl.ARRAY_BUFFER,buf);
  const bind=()=>[['p',3,0],['u',2,12],['s',2,20],['t',1,28]].forEach(([nm,s,o])=>{const l=gl.getAttribLocation(prog,nm);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,s,gl.FLOAT,false,32,o)});
  bind();gl.drawArrays(gl.TRIANGLES,0,count);
+ if(furnCount){gl.bindBuffer(gl.ARRAY_BUFFER,furnBuf);bind();gl.drawArrays(gl.TRIANGLES,0,furnCount)}
  if(bdOn&&bdCount){gl.bindTexture(gl.TEXTURE_2D,bdTex);gl.bindBuffer(gl.ARRAY_BUFFER,bdBuf);bind();gl.drawArrays(gl.TRIANGLES,0,bdCount)}
  if(arOn){for(const q of arPages){gl.bindTexture(gl.TEXTURE_2D,q.tex);gl.bindBuffer(gl.ARRAY_BUFFER,q.buf);bind();gl.drawArrays(gl.TRIANGLES,0,q.count)}if(arLines){gl.bindBuffer(gl.ARRAY_BUFFER,arBuf);bind();gl.drawArrays(gl.TRIANGLES,0,arLines)}}
  for(const v of bodies){if(!bbuf)bbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bbuf);gl.bufferData(gl.ARRAY_BUFFER,v,gl.DYNAMIC_DRAW);bind();gl.drawArrays(gl.TRIANGLES,0,v.length/8)}}
 
 /* ---------- посетитель ---------- */
-const BODY0={"units":"cm, kg","height":178,"weight":76,"girth":{"neck":38,"shoulders":112,"chest":100,"waist":85,"hips":97,"thigh":55,"calf":37,"biceps":32,"forearm":27,"wrist":17},"length":{"inseam":82,"torsoNeckToTailbone":60,"armAxillaToWrist":47},"frontWidthEstimate":{"shouldersWithDeltoids":45,"chest":33,"waist":29,"hips":33,"oneThigh":16}};
+const BODY0={units:'cm, kg',height:183,weight:78.55,girth:{neck:39.5,shoulders:115,chest:108,waist:87,hips:97,thigh:49,calf:37,biceps:33.5,forearm:27,wrist:17},length:{inseam:87,torsoNeckToTailbone:62,armAxillaToWrist:49},frontWidthEstimate:{shouldersWithDeltoids:43.9,chest:37.8,waist:30.5,hips:34,oneThigh:15.6}};
 let lastR=220,BODY=BODY0,parts=null,vis=null,nav=null,cam=0,bbuf=null;
 /* глубина эллипса по обхвату и ширине спереди (полуоси, м) */
 function depth(girth,a){let lo=.01,hi=.4;for(let i=0;i<30;i++){const b=(lo+hi)/2,h=((a-b)/(a+b))**2,P=Math.PI*(a+b)*(1+3*h/(10+Math.sqrt(4-3*h)));if(P>girth)hi=b;else lo=b}return lo}
@@ -459,7 +468,7 @@ function pose(ph,w){const P=parts,tris=[];
  return tris}
 
 /* расстояние до ближайшей стены, мм */
-function buildNav(){const D=new Float32Array(W*Ht);for(let i=0;i<W*Ht;i++)D[i]=solid[i]?0:1e9;const q=Math.SQRT2;
+function buildNav(){const D=new Float32Array(W*Ht);for(let i=0;i<W*Ht;i++)D[i]=solid[i]||(block&&block[i])?0:1e9;const q=Math.SQRT2;
  for(let y=1;y<Ht-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;D[i]=Math.min(D[i],D[i-1]+1,D[i-W]+1,D[i-W-1]+q,D[i-W+1]+q)}
  for(let y=Ht-2;y>0;y--)for(let x=W-2;x>0;x--){const i=y*W+x;D[i]=Math.min(D[i],D[i+1]+1,D[i+W]+1,D[i+W+1]+q,D[i+W-1]+q)}
  const c=Math.max(1,60/mm),gw=Math.floor(W/c),gh=Math.floor(Ht/c),cl=new Float32Array(gw*gh);
@@ -513,8 +522,8 @@ function setDrive(on){if(on){const fresh=!vis;if(fresh){setVisitor(true);if(!vis
 function driveStep(dt){const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0);
  vis.look+=((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0))*2.2*dt;
  const run=keys.ShiftLeft||keys.ShiftRight,speed=(parseFloat($('#V').value)||4.8)/3.6*(run?2:1),stride=.83*parts.H*(run?1.35:1),x0=vis.x,y0=vis.y;
- if(f||s){const l=speed*1000/mm*dt/Math.hypot(f,s),dx=(Math.cos(vis.look)*f-Math.sin(vis.look)*s)*l,dy=(Math.sin(vis.look)*f+Math.cos(vis.look)*s)*l,n=Math.ceil(Math.hypot(dx,dy))||1;
-  for(let i=0;i<n;i++){if(free(vis.x+dx/n,vis.y,180))vis.x+=dx/n;if(free(vis.x,vis.y+dy/n,180))vis.y+=dy/n}}
+ if(f||s){const l=speed*1000/mm*dt/Math.hypot(f,s),dx=(Math.cos(vis.look)*f-Math.sin(vis.look)*s)*l,dy=(Math.sin(vis.look)*f+Math.cos(vis.look)*s)*l,n=Math.ceil(Math.hypot(dx,dy))||1,st=!free(vis.x,vis.y,180);
+  for(let i=0;i<n;i++){if(free(vis.x+dx/n,vis.y,180,st))vis.x+=dx/n;if(free(vis.x,vis.y+dy/n,180,st))vis.y+=dy/n}}
  const d=Math.hypot(vis.x-x0,vis.y-y0),moving=d>1e-3;
  /* пятясь, он смотрит вперёд и шагает задом */
  const back=f<0,face=(f||s)?vis.look+Math.atan2(back?-s:s,Math.abs(f)):vis.look,da=Math.atan2(Math.sin(face-vis.a),Math.cos(face-vis.a));vis.a+=da*Math.min(1,dt*10);
@@ -676,7 +685,7 @@ G.addEventListener('mousedown',e=>{if(!rul)return;if(e.button===2){lock();return
 G.oncontextmenu=e=>e.preventDefault();
 addEventListener('mousemove',e=>{if(rul&&document.pointerLockElement!==G){curMouse=ndc(e)}});
 addEventListener('mouseup',e=>{if(!cur||e.button)return;updateRuler();if(mlen(cur)>.02)meas.push(cur);cur=null;autosave()});
-function setRuler(on){rul=on;cur=null;$('#rul').classList.toggle('on',on);G.style.cursor=on?'crosshair':'';
+function setRuler(on){if(on&&furnOn)setFurn(false);rul=on;cur=null;$('#rul').classList.toggle('on',on);G.style.cursor=on?'crosshair':'';
  if(on)say('Рулетка: зажми левую кнопку на поверхности, проведи и отпусти. Правая кнопка захватывает мышь для обзора. X стирает замеры.')}
 $('#rul').onclick=()=>setRuler(!rul);
 $('#mclr').onclick=()=>{meas=[];cur=null;autosave()};
@@ -700,9 +709,9 @@ function xrInput(frame,dt,head,heading){const M=mm/1000;let mf=0,ms=0,run=false;
    aim=ay<-.7||down(0);const p=frame.getPose(src.targetRaySpace,xrRef);if(p)ray=p.transform.matrix}}
  /* ходьба стиком, со стенами */
  if(mf||ms){const a=heading+xrRig.a,sp=(parseFloat($('#V').value)||4.8)/3.6*(run?2:1)*1000/mm*dt,dx=(Math.cos(a)*mf-Math.sin(a)*ms)*sp,dy=(Math.sin(a)*mf+Math.cos(a)*ms)*sp;
-  const w=xrWorld(head.x,head.z);let x=w[0]/M,y=w[1]/M;const x0=x,y0=y,n=Math.ceil(Math.hypot(dx,dy))||1,stuck=!free(x,y);
+  const w=xrWorld(head.x,head.z);let x=w[0]/M,y=w[1]/M;const x0=x,y0=y,n=Math.ceil(Math.hypot(dx,dy))||1,stuck=!free(x,y),ok=(a,b)=>free(a,b,180,stuck);
   /* если вошёл в стену настоящими ногами, стик не должен запирать */
-  for(let i=0;i<n;i++){if(stuck||free(x+dx/n,y))x+=dx/n;if(stuck||free(x,y+dy/n))y+=dy/n}xrRig.x+=(x-x0)*M;xrRig.z+=(y-y0)*M}
+  for(let i=0;i<n;i++){if(ok(x+dx/n,y))x+=dx/n;if(ok(x,y+dy/n))y+=dy/n}xrRig.x+=(x-x0)*M;xrRig.z+=(y-y0)*M}
  /* телепорт: прицелился и отпустил */
  if(ray){const o=xrWorld(ray[12],ray[14]),d=turn2(-ray[8],-ray[10],xrRig.a),E=[o[0],ray[13],o[1]],D=[d[0],-ray[9],d[1]],h=aim||xrAim?cast(E,D):null;
   if(h&&Math.abs(h.p[1])<.02&&free(h.p[0]/M,h.p[2]/M))xrTp={p:h.p,from:E}}
@@ -727,7 +736,7 @@ async function startVR(){if(xrs){xrs.end();return}
  let s=null;try{s=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
   await gl.makeXRCompatible();xrLayer=new XRWebGLLayer(s,gl,{framebufferScaleFactor:1.2});s.updateRenderState({baseLayer:xrLayer,depthNear:.05,depthFar:200});xrRef=await s.requestReferenceSpace('local-floor')}
  catch(e){if(s)s.end().catch(()=>{});say('Шлем не найден или VR не запустился: '+(e.message||e.name));return}
- if(vis&&vis.manual)setDrive(false);if(document.pointerLockElement)document.exitPointerLock();for(const k in keys)keys[k]=0;cur=null;
+ if(furnOn)setFurn(false);if(vis&&vis.manual)setDrive(false);if(document.pointerLockElement)document.exitPointerLock();for(const k in keys)keys[k]=0;cur=null;
  xrs=s;xrRig=null;xrTp=null;xrAim=xrSnap=false;xrBtn={};xrLast=performance.now();$('#vr').classList.add('on');
  s.addEventListener('end',()=>{xrs=null;$('#vr').classList.remove('on');gl.bindFramebuffer(gl.FRAMEBUFFER,null);last=performance.now();say('Вышли из VR.');draw();autosave()});
  say('VR: левый стик ходьба (боковая кнопка бегом), правый стик в стороны поворот, вперёд или курок телепорт. X длины стен, Y площади, A посетитель, B медсёстры.');s.requestAnimationFrame(xrFrame)}
@@ -761,27 +770,151 @@ $('#menu').onclick=e=>{const on=document.body.classList.toggle('menu');e.target.
 /* выбрал пункт меню: меню сворачивается, чтобы не закрывать вид */
 document.querySelectorAll('#bar>.m').forEach(b=>{if(b.id!=='link')b.addEventListener('click',()=>{if(viewer&&document.body.classList.contains('menu'))$('#menu').click();if(viewer)setTimeout(()=>{fit();draw()},0)})});
 $('#rul').addEventListener('click',()=>{if(viewer&&rul)say('Рулетка: проведи пальцем по поверхности. Чтобы осмотреться, выключи рулетку.')});
-function setViewer(on){viewer=on;document.body.classList.toggle('view',on);document.body.classList.remove('map','menu','full');$('#menu').classList.remove('on');$('#mapb').classList.remove('on');joyStop();lookId=null;cur=null;
+function setViewer(on){if(furnOn)setFurn(false);viewer=on;document.body.classList.toggle('view',on);document.body.classList.remove('map','menu','full');$('#menu').classList.remove('on');$('#mapb').classList.remove('on');joyStop();lookId=null;cur=null;
  if(on){if(vis&&vis.manual)setDrive(false);if(document.pointerLockElement)document.exitPointerLock();if(!vmeta){vmeta=document.createElement('meta');vmeta.name='viewport';document.head.appendChild(vmeta)}}
  if(vmeta)vmeta.content=on?'width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover':'width=1100';
  $('#mode').textContent=on?'Редактор':'Просмотр';setTool(on?'start':'fill');fit();draw();
  if(on)say('Круг слева: ходьба. Палец по экрану: осмотр. «План»: встать в нужную комнату.')}
 $('#mode').onclick=()=>setViewer(!viewer);
 
+/* ---------- мебель (только редактор на компьютере) ---------- */
+/* w ширина, d глубина, h высота в мм; wall: 1 спиной к стене, 2 прилипает, если стена рядом */
+const FUR={
+ stand:{n:'Тумбочка',w:450,d:450,h:600,wall:1},
+ sink:{n:'Раковина',w:600,d:450,h:1100,wall:1},
+ wc:{n:'Унитаз',w:380,d:650,h:800,wall:1},
+ table:{n:'Стол',w:1200,d:600,h:750,wall:2},
+ chair:{n:'Кресло',w:600,d:600,h:1000,wall:0},
+ couch:{n:'Кушетка',w:1850,d:600,h:520,wall:1},
+ sofa:{n:'Диван',w:1600,d:800,h:800,wall:1}};
+/* модели: брусок [u0,u1, y0,y1, v0,v1, цвет] (u вбок, v от спины вперёд, от центра), цилиндр ['c',u,v,ru,rv,y0,y1,цвет] */
+const MODEL={
+ stand:[[-225,225,40,570,-225,215,11],[-232,232,570,600,-232,232,11],[-200,200,330,540,215,222,7],[-200,200,80,300,215,222,7],[-50,50,455,475,222,238,12],[-50,50,215,235,222,238,12],[-200,-160,0,40,-200,-160,5],[160,200,0,40,-200,-160,5],[-200,-160,0,40,160,200,5],[160,200,0,40,160,200,5]],
+ sink:[['c',0,-70,75,75,0,700,7],[-300,300,700,760,-225,225,7],[-300,-250,760,850,-225,225,7],[250,300,760,850,-225,225,7],[-250,250,760,850,-225,-110,7],[-250,250,760,850,175,225,7],['c',0,-170,22,22,850,990,12],[-14,14,962,990,-170,-40,12]],
+ wc:[[-190,190,400,780,-325,-145,7],[-200,200,780,800,-325,-135,7],[-30,30,800,812,-260,-210,12],[-110,110,0,260,-230,60,7],['c',0,60,130,190,0,240,7],['c',0,70,175,240,240,400,7],['c',0,75,180,248,400,425,12],['c',0,85,115,175,425,428,4]],
+ table:[[-600,600,720,750,-300,300,11],[-570,-520,0,720,-270,-220,12],[520,570,0,720,-270,-220,12],[-570,-520,0,720,220,270,12],[520,570,0,720,220,270,12],[-520,520,620,680,-262,-240,12]],
+ chair:[['c',0,0,35,35,60,440,12],[-300,300,45,75,-25,25,5],[-25,25,45,75,-300,300,5],['c',-270,0,30,30,0,45,5],['c',270,0,30,30,0,45,5],['c',0,-270,30,30,0,45,5],['c',0,270,30,30,0,45,5],[-250,250,440,520,-220,260,4],[-40,40,470,640,-260,-220,5],[-230,230,610,1000,-300,-230,4],[-290,-240,640,680,-160,140,5],[240,290,640,680,-160,140,5],[-285,-255,500,640,-60,0,5],[255,285,500,640,-60,0,5]],
+ couch:[[-885,-835,0,360,-260,-210,12],[835,885,0,360,-260,-210,12],[-885,-835,0,360,210,260,12],[835,885,0,360,210,260,12],[-905,905,360,420,-280,280,7],[-925,925,420,520,-300,300,8]],
+ sofa:[[-800,800,80,300,-400,380,3],[-640,-3,300,440,-190,400,3],[3,640,300,440,-190,400,3],[-640,640,300,800,-400,-190,3],[-800,-640,300,620,-400,400,3],[640,800,300,620,-400,400,3],[-760,-700,0,80,-360,-300,5],[700,760,0,80,-360,-300,5],[-760,-700,0,80,300,360,5],[700,760,0,80,300,360,5]]};
+let furn=[],furnOn=false,pick=null,sel=-1,ghost=null,fdrag=null,fhist=[],gRot=0,gAng=Math.PI/2,furnBuf=null,furnCount=0,block=null,f3=null,fLast='';
+const Q=Math.PI/2;
+/* точка предмета -> план, px */
+function fpt(o,u,v){const c=Math.cos(o.a),s=Math.sin(o.a);return[o.x+(-s*u+c*v)/mm,o.y+(c*u+s*v)/mm]}
+const corners=(o,pad=0)=>{const F=FUR[o.k],w=F.w/2+pad,d=F.d/2+pad;return[fpt(o,-w,-d),fpt(o,w,-d),fpt(o,w,d),fpt(o,-w,d)]};
+const inside=(o,q,pad=0)=>{const c=Math.cos(o.a),s=Math.sin(o.a),dx=(q[0]-o.x)*mm,dy=(q[1]-o.y)*mm;return Math.abs(-s*dx+c*dy)<=FUR[o.k].w/2+pad&&Math.abs(c*dx+s*dy)<=FUR[o.k].d/2+pad};
+/* пересечение двух выпуклых четырёхугольников */
+function cross4(A,B){for(const P of[A,B])for(let i=0;i<4;i++){const a=P[i],b=P[(i+1)%4],nx=b[1]-a[1],ny=a[0]-b[0],r=Q4=>{let lo=1e18,hi=-1e18;for(const p of Q4){const t=p[0]*nx+p[1]*ny;lo=Math.min(lo,t);hi=Math.max(hi,t)}return[lo,hi]},x=r(A),y=r(B);if(x[1]<=y[0]||y[1]<=x[0])return false}return true}
+/* помещается ли: весь на полу и не залезает в другой предмет */
+function fits(o,skip){const F=FUR[o.k],w=F.w/2-25,d=F.d/2-25,nu=Math.ceil(w*2/60),nv=Math.ceil(d*2/60);
+ for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){const p=fpt(o,-w+2*w*i/nu,-d+2*d*j/nv),x=Math.floor(p[0]),y=Math.floor(p[1]);if(x<0||y<0||x>=W||y>=Ht||solid[y*W+x])return false}
+ const A=corners(o,-10);return!furn.some((q,i)=>i!==skip&&cross4(A,corners(q,-10)))}
+/* предмет у проёма или в нём */
+function atDoor(o){const A=corners(o),p=300/mm;return lintels.some(L=>{const hor=L[2]-L[0]>=L[3]-L[1],x0=L[0]-(hor?0:p),x1=L[2]+(hor?0:p),y0=L[1]-(hor?p:0),y1=L[3]+(hor?p:0);return cross4(A,[[x0,y0],[x1,y0],[x1,y1],[x0,y1]])})}
+/* куда встанет предмет, если указать точку q */
+function placeAt(k,q,rot,ang,loose,skip){const F=FUR[k],done=o=>{o.ok=fits(o,skip);o.door=o.ok&&atDoor(o);return o},free_=()=>done({k,x:q[0],y:q[1],a:ang,o:rot,wall:false});
+ if(!F.wall||loose)return free_();
+ const side=rot&1,hd=(side?F.w:F.d)/2/mm,ha=(side?F.d:F.w)/2/mm,list=[];
+ for(const p of polys)for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length],L=Math.hypot(b[0]-a[0],b[1]-a[1]);if(L<ha*1.2)continue;
+  const ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L,nx=-uy,ny=ux,t=(q[0]-a[0])*ux+(q[1]-a[1])*uy,s=(q[0]-a[0])*nx+(q[1]-a[1])*ny;if(s<-120/mm)continue;
+  const dist=Math.hypot(t-Math.max(0,Math.min(L,t)),s);let c=L>=2*ha?Math.max(ha,Math.min(L-ha,t)):L/2;
+  if(L>=2*ha){if(c-ha<120/mm)c=ha;else if(L-ha-c<120/mm)c=L-ha}
+  const off=hd+8/mm;list.push({dist,o:{k,x:a[0]+ux*c+nx*off,y:a[1]+uy*c+ny*off,a:Math.atan2(ny,nx)+rot*Q,o:rot,wall:true}})}
+ list.sort((a,b)=>a.dist-b.dist);
+ if(!list.length||(F.wall===2&&list[0].dist>hd+350/mm))return free_();
+ for(const c of list){if(c.dist>list[0].dist+500/mm)break;if(done(c.o).ok)return c.o}
+ return done(list[0].o)}
+/* сетка занятых мест для ходьбы и маршрутов */
+function furnBlock(){block=null;if(!furn.length||!W)return;block=new Uint8Array(W*Ht);
+ for(const o of furn){const c=corners(o),x0=Math.max(0,Math.floor(Math.min(...c.map(p=>p[0])))),x1=Math.min(W-1,Math.ceil(Math.max(...c.map(p=>p[0])))),y0=Math.max(0,Math.floor(Math.min(...c.map(p=>p[1])))),y1=Math.min(Ht-1,Math.ceil(Math.max(...c.map(p=>p[1]))));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(inside(o,[x+.5,y+.5]))block[y*W+x]=1}}
+/* треугольники и тёмные рёбра */
+function solidVerts(v,o){const M=mm/1000,P=(u,y,w)=>{const p=fpt(o,u,w);return[p[0]*M,y/1000,p[1]*M]};
+ const quad=(q,t)=>{for(const i of[0,1,2,0,2,3])v.push(...q[i],0,0,1,1,t)};
+ const shade=(q,col)=>{const a=[0,1,2].map(i=>q[1][i]-q[0][i]),b=[0,1,2].map(i=>q[3][i]-q[0][i]),n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],l=Math.hypot(...n)||1;
+  quad(q,col+(Math.abs(n[1])/l>.9?.9:.6+.24*Math.abs(n[0])/l)*.98)};
+ const edge=(p,q)=>{const d=[0,1,2].map(i=>q[i]-p[i]),l=Math.hypot(...d);if(l<1e-4)return;const up=Math.abs(d[1])/l>.9?[1,0,0]:[0,1,0],s=[d[1]*up[2]-d[2]*up[1],d[2]*up[0]-d[0]*up[2],d[0]*up[1]-d[1]*up[0]],sl=Math.hypot(...s),E=.0022,
+  a=s.map(c=>c/sl*E),w=[d[1]*a[2]-d[2]*a[1],d[2]*a[0]-d[0]*a[2],d[0]*a[1]-d[1]*a[0]].map(c=>c/l);
+  for(const k of[a,w])quad([p.map((c,i)=>c-k[i]),q.map((c,i)=>c-k[i]),q.map((c,i)=>c+k[i]),p.map((c,i)=>c+k[i])],.1)};
+ for(const m of MODEL[o.k]){let lo,hi,col;
+  if(m[0]==='c'){const[,u,w,ru,rv,y0,y1,c]=m,N=12,ring=y=>Array.from({length:N},(_,i)=>P(u+Math.cos(i/N*2*Math.PI)*ru,y,w+Math.sin(i/N*2*Math.PI)*rv));lo=ring(y0);hi=ring(y1);col=c}
+  else{const[u0,u1,y0,y1,v0,v1,c]=m,ring=y=>[P(u0,y,v0),P(u1,y,v0),P(u1,y,v1),P(u0,y,v1)];lo=ring(y0);hi=ring(y1);col=c}
+  const N=lo.length,mid=P(m[0]==='c'?m[1]:(m[0]+m[1])/2,m[0]==='c'?m[6]:m[3],m[0]==='c'?m[2]:(m[4]+m[5])/2);
+  for(let i=0;i<N;i++){const j=(i+1)%N;shade([lo[i],lo[j],hi[j],hi[i]],col);edge(lo[i],lo[j]);edge(hi[i],hi[j]);if(N===4)edge(lo[i],hi[i]);
+   for(const t of[hi[i],hi[j],mid])v.push(...t,0,0,1,1,col+.88)}}}
+function furnMesh(){furnCount=0;if(!gl||!furn.length||!polys.length)return;const v=[];for(const o of furn)solidVerts(v,o);
+ if(!furnBuf)furnBuf=gl.createBuffer();furnCount=v.length/8;gl.bindBuffer(gl.ARRAY_BUFFER,furnBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW)}
+/* рамка вокруг выбранного и «призрак» нового предмета */
+function furnOutline(){const v=[],M=mm/1000,box=(o,col)=>{const F=FUR[o.k],lo=corners(o,15),T=col+.9,quad=q=>{for(const i of[0,1,2,0,2,3])v.push(...q[i],0,0,1,1,T)};
+  const A=lo.map(p=>[p[0]*M,.015,p[1]*M]),B=lo.map(p=>[p[0]*M,F.h/1000+.02,p[1]*M]),bar=(p,q)=>{const dx=q[0]-p[0],dz=q[2]-p[2],l=Math.hypot(dx,dz),k=.007,sx=l>1e-4?-dz/l*k:k,sz=l>1e-4?dx/l*k:0;
+   quad([[p[0]-sx,p[1],p[2]-sz],[q[0]-sx,q[1],q[2]-sz],[q[0]+sx,q[1],q[2]+sz],[p[0]+sx,p[1],p[2]+sz]]);if(l>1e-4)quad([[p[0],p[1]-k,p[2]],[q[0],q[1]-k,q[2]],[q[0],q[1]+k,q[2]],[p[0],p[1]+k,p[2]]])};
+  for(let i=0;i<4;i++){const j=(i+1)%4;bar(A[i],A[j]);bar(B[i],B[j]);bar(A[i],B[i])}
+  /* жирная черта там, где спина */
+  bar([A[0][0],.03,A[0][2]],[A[1][0],.03,A[1][2]])};
+ if(sel>=0&&furn[sel])box(furn[sel],6);if(ghost)box(ghost,!ghost.ok?9:ghost.door?6:8);return v.length?new Float32Array(v):null}
+const keep_=()=>JSON.stringify(furn);
+/* изменение закончено: пересчитать пути, сетку и сохранить */
+function furnDone(before){if(before!==undefined&&before!==keep_()){fhist.push(before);if(fhist.length>60)fhist.shift()}furnBlock();furnMesh();nav=null;mapVer++;autosave();draw()}
+function fSay(o){say(!o.ok?'Здесь не помещается: мешает стена или другой предмет.':o.door?FUR[o.k].n+' у проёма: проверь, не мешает ли двери.':`${FUR[o.k].n} ${FUR[o.k].w}×${FUR[o.k].d}×${FUR[o.k].h} мм`)}
+function furnDown(q,loose,offset){if(!polys.length){say('Сначала залей пол.');return}
+ let i=-1;if(typeof q==='number')i=q;else if(offset)for(let k=furn.length-1;k>=0;k--)if(inside(furn[k],q)){i=k;break}
+ if(i>=0){sel=i;ghost=null;const o=furn[i];fdrag={i,before:keep_(),dx:offset?o.x-q[0]:0,dy:offset?o.y-q[1]:0,moved:false,from:offset?q:null};fSay({...o,ok:true,door:atDoor(o)});draw();return}
+ if(pick){const o=placeAt(pick,q,gRot,gAng,loose,-1);if(o.ok){const b=keep_();furn.push({k:o.k,x:o.x,y:o.y,a:o.a,o:o.o,wall:o.wall});sel=furn.length-1;ghost=null;furnDone(b)}fSay(o)}else{sel=-1;draw()}}
+function furnMove(q,loose){if(!q){ghost=null;return}
+ if(fdrag){if(!fdrag.moved&&fdrag.from&&Math.hypot(q[0]-fdrag.from[0],q[1]-fdrag.from[1])*view.k<4)return;fdrag.moved=true;const o=furn[fdrag.i],n=placeAt(o.k,[q[0]+fdrag.dx,q[1]+fdrag.dy],o.o,o.a,loose,fdrag.i);
+  if(n.ok){Object.assign(o,{x:n.x,y:n.y,a:n.a,wall:n.wall});ghost=null;furnMesh();fSay(n)}else{ghost=n;fSay(n)}return}
+ ghost=pick&&polys.length&&!furn.some(o=>inside(o,q))?placeAt(pick,q,gRot,gAng,loose,-1):null}
+function furnUp(){if(!fdrag)return;const b=fdrag.before;fdrag=null;ghost=null;furnDone(b)}
+function furnTurn(dir){const o=fdrag?furn[fdrag.i]:!ghost&&sel>=0?furn[sel]:null;
+ if(!o){if(!pick)return;const w=FUR[pick].wall;if(w)gRot=(gRot+dir+4)%4;gAng+=dir*(w?Q:Math.PI/12);if(ghost){ghost=placeAt(pick,[ghost.x,ghost.y],gRot,gAng,false,-1);fSay(ghost)}fLast='';draw();return}
+ const b=keep_(),wall=FUR[o.k].wall&&o.wall,rot=wall?(o.o+dir+4)%4:o.o,ang=o.a+dir*(FUR[o.k].wall?Q:Math.PI/12),k=furn.indexOf(o);
+ /* у стены поворот заново прижимает предмет другой стороной */
+ const base=wall?[o.x,o.y]:null;let n=placeAt(o.k,base||[o.x,o.y],rot,ang,!wall,k);
+ if(!n.ok){fSay(n);return}Object.assign(o,{x:n.x,y:n.y,a:n.a,o:rot,wall:n.wall});if(fdrag){furnMesh();draw()}else furnDone(b)}
+function furnDelete(){if(sel<0||!furn[sel]){say('Сначала кликни по предмету.');return}const b=keep_();furn.splice(sel,1);sel=-1;fdrag=null;furnDone(b)}
+function furnUndo(){if(!fhist.length){say('С мебелью отменять нечего.');return}furn=JSON.parse(fhist.pop());sel=-1;fdrag=null;furnDone()}
+function furnPick(k){pick=pick===k?null:k;gRot=0;sel=-1;ghost=null;fLast='';document.querySelectorAll('[data-f]').forEach(b=>b.classList.toggle('on',b.dataset.f===pick));
+ say(pick?`${FUR[pick].n}: кликни по плану или в 3D. ${FUR[pick].wall?'Спиной встанет к ближайшей стене, Shift без прижима.':'Ставится где угодно.'} Q и E поворот.`:'Кликни по предмету, чтобы выбрать и двигать.');draw()}
+function setFurn(on){if(on&&viewer)return;furnOn=on;if(fdrag)furnUp();pick=null;sel=-1;ghost=null;fLast='';$('#fbtn').classList.toggle('on',on);$('#furnbar').hidden=!on;
+ document.querySelectorAll('[data-f]').forEach(b=>b.classList.remove('on'));
+ if(on){if(rul)setRuler(false);document.querySelectorAll('[data-t]').forEach(b=>b.classList.remove('on'));say('Выбери предмет и кликни по плану или в 3D. Готовые предметы можно тащить мышью.')}
+ fit();draw()}
+for(const k in FUR){const b=document.createElement('button');b.textContent=FUR[k].n;b.dataset.f=k;b.onclick=()=>{b.blur();furnPick(k)};$('#furnbar').insertBefore(b,$('#fturn'))}
+$('#fbtn').onclick=()=>{setFurn(!furnOn);if(!furnOn)setTool(tool)};
+$('#fturn').onclick=()=>furnTurn(1);$('#fdel').onclick=furnDelete;
+/* куда смотрит курсор в 3D: точка на полу или стене и предмет под лучом */
+function furnRay(){const [nx,ny]=document.pointerLockElement===G?[0,0]:f3,B=basis(),d=[0,1,2].map(i=>B.F[i]+B.R[i]*nx*B.asp/B.f+B.U[i]*ny/B.f),h=cast(B.E,d),M=mm/1000;
+ let item=-1,best=h?h.t:1e9;
+ furn.forEach((o,i)=>{const F=FUR[o.k],c=Math.cos(o.a),s=Math.sin(o.a),ex=B.E[0]-o.x*M,ez=B.E[2]-o.y*M,E=[-s*ex+c*ez,B.E[1],c*ex+s*ez],D=[-s*d[0]+c*d[2],d[1],c*d[0]+s*d[2]],
+   lo=[-F.w/2000,0,-F.d/2000],hi=[F.w/2000,F.h/1000,F.d/2000];let t0=0,t1=best;for(let k=0;k<3;k++){if(Math.abs(D[k])<1e-9){if(E[k]<lo[k]||E[k]>hi[k])return;continue}let a=(lo[k]-E[k])/D[k],b=(hi[k]-E[k])/D[k];if(a>b)[a,b]=[b,a];t0=Math.max(t0,a);t1=Math.min(t1,b);if(t0>t1)return}best=t0;item=i});
+ /* потолок не считается */
+ /* тащим: точка на той высоте, за которую взялись, чтобы предмет не прыгал */
+ let g=null;if(fdrag&&fdrag.y!==undefined){const t=(fdrag.y-B.E[1])/d[1];if(t>0&&(!h||t<h.t))g=[(B.E[0]+d[0]*t)/M,(B.E[2]+d[2]*t)/M]}
+ return{item,y:B.E[1]+d[1]*best,at:[(B.E[0]+d[0]*best)/M,(B.E[2]+d[2]*best)/M],g,q:h&&h.p[1]<val('H')-.01?[h.p[0]/M,h.p[2]/M]:null}}
+function furnFrame(){if(!furnOn||!polys.length||(!f3&&document.pointerLockElement!==G))return;const r=furnRay(),key=JSON.stringify([r.q&&r.q.map(Math.round),r.item,pick,gRot,gAng,!!fdrag]);if(key===fLast)return;fLast=key;
+ if(!fdrag&&r.item>=0){ghost=null;return}if(fdrag&&fdrag.y!==undefined){const q=r.g?[r.g[0]+fdrag.ox,r.g[1]+fdrag.oy]:r.q;if(q)furnMove(q,keys.ShiftLeft||keys.ShiftRight)}else furnMove(r.q,keys.ShiftLeft||keys.ShiftRight);draw()}
+G.addEventListener('mousedown',e=>{if(!furnOn)return;if(e.button===2){lock();return}if(e.button)return;e.preventDefault();if(document.pointerLockElement!==G)f3=ndc(e);if(!polys.length){say('Сначала залей пол.');return}
+ const r=furnRay();if(r.item>=0){furnDown(r.item);const o=furn[r.item];Object.assign(fdrag,{y:r.y,ox:o.x-r.at[0],oy:o.y-r.at[1]});fLast=JSON.stringify([r.q&&r.q.map(Math.round),r.item,pick,gRot,gAng,true])}else if(r.q)furnDown(r.q,e.shiftKey,false)});
+G.addEventListener('mousemove',e=>{if(furnOn)f3=ndc(e)});
+G.addEventListener('mouseleave',()=>{f3=null;if(furnOn&&!fdrag&&document.pointerLockElement!==G)ghost=null});
+P.addEventListener('mouseleave',()=>{if(furnOn&&!fdrag){ghost=null;draw()}});
+addEventListener('mouseup',e=>{if(!e.button)furnUp()});
+
 /* ---------- ходьба ---------- */
-function free(x,y,R=180){if(!solid||!polys.length)return false;const r=R/mm;for(let i=0;i<17;i++){const a=i*Math.PI/8,k=i<16?r:0,u=Math.floor(x+Math.cos(a)*k),v=Math.floor(y+Math.sin(a)*k);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u])return false}return true}
+function free(x,y,R=180,walls){if(!solid||!polys.length)return false;const r=R/mm;for(let i=0;i<17;i++){const a=i*Math.PI/8,k=i<16?r:0,u=Math.floor(x+Math.cos(a)*k),v=Math.floor(y+Math.sin(a)*k);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u]||(block&&!walls&&block[v*W+u]))return false}return true}
 const keys={};
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.code==='KeyS'){e.preventDefault();save();return}if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;if(e.code==='KeyB'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#bdim').click();return}
  if(e.code==='KeyN'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#nur').click();return}
  if(!e.ctrlKey&&!e.metaKey&&['KeyR','KeyM','KeyX'].includes(e.code)){if(!e.repeat)$({KeyR:'#rul',KeyM:'#area',KeyX:'#mclr'}[e.code]).click();return}
  if(e.code==='KeyP'){$('#vis').click();return}if(e.code==='KeyV'){$('#cam').click();return}if(e.code==='KeyC'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat)$('#drive').click();return}
+ if(e.code==='KeyF'&&!e.ctrlKey&&!e.metaKey){if(!e.repeat&&!viewer)$('#fbtn').click();return}
+ if(furnOn){if(e.code==='KeyQ'||e.code==='KeyE'){furnTurn(e.code==='KeyE'?1:-1);return}if(e.code==='Delete'||e.code==='Backspace'){e.preventDefault();furnDelete();return}if(e.code==='Escape'){if(pick)furnPick(pick);else{sel=-1;draw()}}}
  if(e.code==='Escape'&&pend){pend=null;failSeed=null;draw()}
  if(e.code==='Tab'){e.preventDefault();full(!document.body.classList.contains('full'));return}
  if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){$('#undo').click();return}const t={Digit1:'fill',Digit2:'scale',Digit3:'wall',Digit4:'erase',Digit5:'door',Digit6:'start'}[e.code];if(t)setTool(t);keys[e.code]=1;if(e.code.startsWith('Arrow'))e.preventDefault()});
 addEventListener('keyup',e=>{keys[e.code]=0;autosave()});addEventListener('blur',()=>{for(const k in keys)keys[k]=0;joyStop()});
 function lock(){try{const p=G.requestPointerLock();if(p&&p.catch)p.catch(()=>{})}catch(e){}}
 function full(on){document.body.classList.toggle('full',on);if(on)lock();else if(document.pointerLockElement)document.exitPointerLock();setTimeout(()=>{if(!on){fit();draw()}},0)}
-$('#go').onclick=()=>full(true);G.onclick=()=>{if(!rul&&!viewer)lock()};
+$('#go').onclick=()=>full(true);G.onclick=()=>{if(!rul&&!viewer&&!furnOn)lock()};
 addEventListener('mousemove',e=>{if(document.pointerLockElement===G){if(vis&&vis.manual){vis.look+=e.movementX*.0022;vis.tilt=Math.max(-.7,Math.min(.7,vis.tilt-e.movementY*.0022));return}me.a+=e.movementX*.0022;me.p=Math.max(-1.4,Math.min(1.4,me.p-e.movementY*.0022))}});
 let last=performance.now();
 function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;
@@ -789,11 +922,11 @@ function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;
  const own=vis&&vis.manual?0:1,f=own*((keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)+joy.f),s=own*((keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.s),turn=own*((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0));
  me.a+=turn*2.2*dt;
  if((f||s)&&polys.length){const sp=(keys.ShiftLeft||keys.ShiftRight?3:1.4)*1000/mm*dt/Math.max(1,Math.hypot(f,s)),dx=(Math.cos(me.a)*f-Math.sin(me.a)*s)*sp,dy=(Math.sin(me.a)*f+Math.cos(me.a)*s)*sp;
-  const n=Math.ceil(Math.hypot(dx,dy))||1;for(let i=0;i<n;i++){if(free(me.x+dx/n,me.y))me.x+=dx/n;if(free(me.x,me.y+dy/n))me.y+=dy/n}}
+  const n=Math.ceil(Math.hypot(dx,dy))||1,st=!free(me.x,me.y);for(let i=0;i<n;i++){if(free(me.x+dx/n,me.y,180,st))me.x+=dx/n;if(free(me.x,me.y+dy/n,180,st))me.y+=dy/n}}
  if(nurses.length)stepNurses(dt);
  if(vis){stepVisitor(dt);if(vis&&!vis.manual){if(vis.look===undefined)vis.look=vis.a;const da=Math.atan2(Math.sin(vis.a-vis.look),Math.cos(vis.a-vis.look));vis.look+=da*Math.min(1,dt*2.5)}}
  if((f||s||turn||vis||nurses.length||document.pointerLockElement)&&(!viewer||document.body.classList.contains('map')))draw();
- updateRuler();render();drawRuler();
+ furnFrame();updateRuler();render();drawRuler();
  if(polys.length){let n=0;const who=vis&&vis.manual?{x:vis.x,y:vis.y,a:vis.look}:me,c=Math.cos(who.a),q=Math.sin(who.a);while(n<9000){const u=Math.floor(who.x+c*n),v=Math.floor(who.y+q*n);if(u<0||v<0||u>=W||v>=Ht||solid[v*W+u])break;n++}
   $('#hud').textContent=`до стены ${(n*mm/1000).toFixed(2)} м · WASD, Shift бег, клик по 3D — мышь`}
  requestAnimationFrame(tick)}
